@@ -16,6 +16,30 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const [cloudError, setCloudError] = useState("");
 
   useEffect(() => {
+    // 发版更新后若浏览器命中旧版 JS Chunk 404，自动无感刷新一次以拉取最新清单
+    const recoverChunkError = (msg: string) => {
+      if (!/ChunkLoadError|Loading chunk \d+ failed|Failed to fetch dynamically imported module/i.test(msg)) {
+        return;
+      }
+      const key = "aiv_chunk_reload_at";
+      const last = Number(window.sessionStorage.getItem(key) || "0");
+      if (Date.now() - last > 15_000) {
+        window.sessionStorage.setItem(key, String(Date.now()));
+        window.location.reload();
+      }
+    };
+    const onError = (e: ErrorEvent) => recoverChunkError(String(e.message || e.error?.message || ""));
+    const onRejection = (e: PromiseRejectionEvent) =>
+      recoverChunkError(String((e.reason && (e.reason.message || e.reason)) || ""));
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+    };
+  }, []);
+
+  useEffect(() => {
     if (isLoginPage) {
       setChecking(false);
       setAllowed(true);
