@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+dist/
+build/
+
+# Environment, Licenses & Secrets
+.env
+.env.*
+!.env.example
+frontend/.env.local
+*.lic
+*.key
+*.pem
+
+# Local Storage, DB & Generated Media
+storage/*
+!storage/.gitkeep
+tmp/
+*.sqlite3
+*.db
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

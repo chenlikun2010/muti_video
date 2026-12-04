@@ -1,0 +1,445 @@
+"""中心平台 ↔ 客户 Mac mini 轻量边端节点调度 API。
+
+架构职责：
+- 平台本体（Next.js + FastAPI + MySQL + 核心 Prompt/美区风控库）统一部署在己方云服务器；
+- 客户 Mac mini 仅运行轻量级 Edge Agent（无平台源码、无数据库），通过本模块接口：
+  1) 凭 Apple 硬件指纹 + Ed25519 License 发送心跳（POST /api/edge/heartbeat）换取短期边端 Token；
+  2) 主动拉取仅归属自己 client_id 的任务（POST /api/edge/claim），绝不跨客户领单，也无需公网 IP；
+  3) 在本机完成本地视频渲染（FFmpeg/HyperFrames/Google Flow）、多店铺防关联发布（静态住宅 IP/指纹环境）
+     与私有成片本地存储（local_only 仅上报路径与 SHA-256，物理不出客户 Mac mini）；
+  4) 支持管理员在中心平台一键吊销任意 Mac mini 轻节点。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.database import get_db
+from app.models.entities import ClientProfile, ClientStore, EdgeJob, EdgeNode, UserAccount
+from app.services.auth_service import (
+    assert_client_access,
+    get_optional_current_user,
+    require_admin_user,
+)
+from app.services.license_guard import verify_license_dict
+from app.services.us_tiktok_compliance import run_us_tiktok_compliance_preflight
+
+router = APIRouter(prefix="/api/edge", tags=["中心平台 ↔ 客户 Mac mini 轻节点调度"])
+
+
+def _issue_edge_token(machine_id: str, client_id: int, ttl_sec: int = 1800) -> str:
+    secret = (get_settings().gateway_signing_secret or get_settings().auth_jwt_secret).strip()
+    exp = int((datetime.now(UTC) + timedelta(seconds=max(60, ttl_sec))).timestamp())
+    payload = {"m": machine_id, "cid": client_id, "exp": exp}
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    p_b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(secret.encode("utf-8"), p_b64.encode("ascii"), hashlib.sha256).digest()
+    s_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"edge.{p_b64}.{s_b64}"
+
+
+def _verify_edge_token(token: str) -> dict[str, Any]:
+    secret = (get_settings().gateway_signing_secret or get_settings().auth_jwt_secret).strip()
+    parts = (token or "").strip().split(".")
+    if len(parts) != 3 or parts[0] != "edge":
+        raise HTTPException(status_code=401, detail="无效的边端节点 Token")
+    _, p_b64, s_b64 = parts
+    expected = base64.urlsafe_b64encode(
+        hmac.new(secret.encode("utf-8"), p_b64.encode("ascii"), hashlib.sha256).digest()
+    ).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(expected, s_b64):
+        raise HTTPException(status_code=401, detail="边端节点 Token 签名无效")
+    pad = "=" * ((4 - len(p_b64) % 4) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(p_b64 + pad).decode("utf-8"))
+    if int(claims.get("exp") or 0) <= int(datetime.now(UTC).timestamp()):
+        raise HTTPException(status_code=401, detail="边端节点 Token 已过期，请重新心跳")
+    return claims
+
+
+async def _require_active_edge_node(
+    x_edge_token: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> EdgeNode:
+    if not x_edge_token:
+        raise HTTPException(status_code=401, detail="缺少 X-Edge-Token 请求头")
+    claims = _verify_edge_token(x_edge_token)
+    node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == str(claims["m"])))
+    if not node:
+        raise HTTPException(status_code=403, detail="边端节点未注册")
+    if node.status == "revoked":
+        raise HTTPException(status_code=403, detail=f"该 Mac mini 节点已被远程吊销：{node.revoked_reason or '已停用'}")
+    return node
+
+
+class RegisterEdgeNodeRequest(BaseModel):
+    machine_id: str = Field(..., min_length=6, max_length=96)
+    client_id: int
+    node_name: str = Field(default="客户 Mac mini 轻节点", max_length=128)
+    local_storage_policy: str = Field(default="local_only", pattern="^(local_only|sync_preview)$")
+    capabilities: list[str] = Field(default_factory=lambda: ["render_video", "store_publish", "local_vault"])
+    vault_root_hint: str = Field(default="~/AIVF_ClientVault", max_length=255)
+
+
+class EdgeHeartbeatRequest(BaseModel):
+    machine_id: str
+    hw_model: str = ""
+    license: dict[str, Any] | None = None
+
+
+class CreateEdgeJobRequest(BaseModel):
+    client_id: int
+    job_type: str = Field(default="render_video", pattern="^(render_video|store_publish|local_vault_archive)$")
+    title: str = Field(..., min_length=1, max_length=255)
+    video_task_id: int | None = None
+    store_id: int | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportEdgeJobRequest(BaseModel):
+    status: str = Field(..., pattern="^(RUNNING|COMPLETED|FAILED)$")
+    progress_pct: int = Field(default=50, ge=0, le=100)
+    progress_message: str = Field(default="")
+    local_output_path: str | None = None
+    local_output_sha256: str | None = None
+    preview_video_url: str | None = None
+    publish_receipt: dict[str, Any] = Field(default_factory=dict)
+    error_message: str | None = None
+
+
+class RevokeNodeRequest(BaseModel):
+    reason: str = Field(default="管理员远程停用该 Mac mini 节点", max_length=255)
+
+
+def _serialize_node(n: EdgeNode) -> dict[str, Any]:
+    return {
+        "id": n.id,
+        "machine_id": n.machine_id,
+        "client_id": n.client_id,
+        "node_name": n.node_name,
+        "hw_model": n.hw_model,
+        "status": n.status,
+        "revoked_reason": n.revoked_reason,
+        "capabilities": n.capabilities_json or [],
+        "local_storage_policy": n.local_storage_policy,
+        "vault_root_hint": n.vault_root_hint,
+        "last_heartbeat_at": n.last_heartbeat_at.isoformat() if n.last_heartbeat_at else None,
+        "created_at": n.created_at.isoformat() if n.created_at else None,
+    }
+
+
+def _serialize_job(j: EdgeJob) -> dict[str, Any]:
+    return {
+        "id": j.id,
+        "client_id": j.client_id,
+        "node_machine_id": j.node_machine_id,
+        "job_type": j.job_type,
+        "video_task_id": j.video_task_id,
+        "store_id": j.store_id,
+        "title": j.title,
+        "payload": j.payload_json or {},
+        "status": j.status,
+        "progress_pct": j.progress_pct,
+        "progress_message": j.progress_message,
+        "local_output_path": j.local_output_path,
+        "local_output_sha256": j.local_output_sha256,
+        "preview_video_url": j.preview_video_url,
+        "publish_receipt": j.publish_receipt_json or {},
+        "error_message": j.error_message,
+        "created_at": j.created_at.isoformat() if j.created_at else None,
+        "updated_at": j.updated_at.isoformat() if j.updated_at else None,
+    }
+
+
+@router.get("/nodes")
+async def list_edge_nodes(
+    client_id: int | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    user: UserAccount | None = Depends(get_optional_current_user),
+):
+    stmt = select(EdgeNode).order_by(EdgeNode.id.desc())
+    if user is not None and user.role != "admin":
+        if user.client_id is None:
+            return []
+        stmt = stmt.where(EdgeNode.client_id == user.client_id)
+    elif client_id is not None:
+        stmt = stmt.where(EdgeNode.client_id == client_id)
+    rows = (await db.scalars(stmt)).all()
+    return [_serialize_node(r) for r in rows]
+
+
+@router.post("/nodes/register")
+async def register_edge_node(
+    payload: RegisterEdgeNodeRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: UserAccount | None = Depends(require_admin_user),
+):
+    """管理员将客户提供的 Mac mini 硬件指纹绑定到指定客户档案。"""
+    cli = await db.scalar(select(ClientProfile).where(ClientProfile.id == payload.client_id))
+    if not cli:
+        raise HTTPException(status_code=404, detail="目标客户不存在")
+    node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == payload.machine_id.strip()))
+    if node:
+        node.client_id = payload.client_id
+        node.node_name = payload.node_name.strip()
+        node.local_storage_policy = payload.local_storage_policy
+        node.capabilities_json = payload.capabilities
+        node.vault_root_hint = payload.vault_root_hint.strip()
+        if node.status == "revoked":
+            node.status = "offline"
+            node.revoked_reason = ""
+    else:
+        node = EdgeNode(
+            machine_id=payload.machine_id.strip(),
+            client_id=payload.client_id,
+            node_name=payload.node_name.strip(),
+            local_storage_policy=payload.local_storage_policy,
+            capabilities_json=payload.capabilities,
+            vault_root_hint=payload.vault_root_hint.strip(),
+            status="offline",
+        )
+        db.add(node)
+    await db.commit()
+    await db.refresh(node)
+    return _serialize_node(node)
+
+
+@router.post("/nodes/{machine_id}/revoke")
+async def revoke_edge_node(
+    machine_id: str,
+    payload: RevokeNodeRequest,
+    db: AsyncSession = Depends(get_db),
+    _admin: UserAccount | None = Depends(require_admin_user),
+):
+    node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == machine_id))
+    if not node:
+        raise HTTPException(status_code=404, detail="边端节点不存在")
+    node.status = "revoked"
+    node.revoked_reason = payload.reason.strip()
+    await db.commit()
+    await db.refresh(node)
+    return _serialize_node(node)
+
+
+@router.post("/nodes/{machine_id}/restore")
+async def restore_edge_node(
+    machine_id: str,
+    db: AsyncSession = Depends(get_db),
+    _admin: UserAccount | None = Depends(require_admin_user),
+):
+    node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == machine_id))
+    if not node:
+        raise HTTPException(status_code=404, detail="边端节点不存在")
+    node.status = "offline"
+    node.revoked_reason = ""
+    await db.commit()
+    await db.refresh(node)
+    return _serialize_node(node)
+
+
+@router.post("/heartbeat")
+async def edge_node_heartbeat(
+    req: EdgeHeartbeatRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """客户 Mac mini 轻节点心跳认证：校验硬件指纹注册状态与可选 Ed25519 License，签发短期边端 Token。"""
+    node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == req.machine_id.strip()))
+    if not node:
+        raise HTTPException(status_code=403, detail="该 Mac mini 尚未在中心平台登记绑定")
+    if node.status == "revoked":
+        raise HTTPException(status_code=403, detail=f"该 Mac mini 已被中心平台远程吊销：{node.revoked_reason}")
+
+    pub_key = (get_settings().license_public_key_b64 or "").strip()
+    if pub_key:
+        if not req.license:
+            raise HTTPException(status_code=403, detail="中心平台已开启 Ed25519 校验，请携带 license.lic 载荷")
+        vres = verify_license_dict(req.license, pub_key, req.machine_id.strip())
+        if not vres.valid:
+            raise HTTPException(status_code=403, detail=f"License 验签失败 ({vres.code}): {vres.reason}")
+
+    node.status = "online"
+    if req.hw_model:
+        node.hw_model = req.hw_model[:64]
+    node.last_heartbeat_at = datetime.now(UTC).replace(tzinfo=None)
+    await db.commit()
+    await db.refresh(node)
+
+    ttl = max(60, int(get_settings().gateway_token_ttl_sec or 1800))
+    return {
+        "status": "online",
+        "edge_token": _issue_edge_token(node.machine_id, node.client_id, ttl_sec=ttl),
+        "token_ttl_sec": ttl,
+        "client_id": node.client_id,
+        "local_storage_policy": node.local_storage_policy,
+        "vault_root_hint": node.vault_root_hint,
+    }
+
+
+@router.get("/jobs")
+async def list_edge_jobs(
+    client_id: int | None = Query(default=None),
+    limit: int = Query(default=40, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    user: UserAccount | None = Depends(get_optional_current_user),
+):
+    stmt = select(EdgeJob).order_by(EdgeJob.id.desc()).limit(limit)
+    if user is not None and user.role != "admin":
+        if user.client_id is None:
+            return []
+        stmt = stmt.where(EdgeJob.client_id == user.client_id)
+    elif client_id is not None:
+        stmt = stmt.where(EdgeJob.client_id == client_id)
+    rows = (await db.scalars(stmt)).all()
+    return [_serialize_job(r) for r in rows]
+
+
+@router.post("/jobs")
+async def create_edge_job(
+    payload: CreateEdgeJobRequest,
+    db: AsyncSession = Depends(get_db),
+    user: UserAccount | None = Depends(get_optional_current_user),
+):
+    """下发边端执行任务到客户专属 Mac mini 队列（发布类任务强制执行美区合规门禁 + 店铺日发上限检查）。"""
+    assert_client_access(user, payload.client_id)
+    cli = await db.scalar(select(ClientProfile).where(ClientProfile.id == payload.client_id))
+    if not cli:
+        raise HTTPException(status_code=404, detail="客户不存在")
+
+    job_payload = dict(payload.payload or {})
+
+    # 需求 2：多店铺防关联发布任务 -> 强制美区合规预检 + 每日发布上限控制（防 CHR 扣分）
+    if payload.job_type == "store_publish":
+        if not payload.store_id:
+            raise HTTPException(status_code=400, detail="多店铺发布任务必须指定 store_id（防关联隔离）")
+        store = await db.scalar(
+            select(ClientStore).where(ClientStore.id == payload.store_id, ClientStore.client_id == payload.client_id)
+        )
+        if not store:
+            raise HTTPException(status_code=404, detail="指定店铺不存在或不属于该客户")
+
+        day_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+        today_cnt = await db.scalar(
+            select(func.count(EdgeJob.id)).where(
+                EdgeJob.store_id == store.id,
+                EdgeJob.job_type == "store_publish",
+                EdgeJob.status != "CANCELED",
+                EdgeJob.created_at >= day_start,
+            )
+        )
+        if int(today_cnt or 0) >= int(store.daily_post_limit or 3):
+            raise HTTPException(
+                status_code=429,
+                detail=f"店铺「{store.store_name}」今日已达防风控发布上限（{today_cnt}/{store.daily_post_limit} 条/日，防止触发美区 CHR 限流）",
+            )
+
+        caption = str(job_payload.get("caption") or payload.title or "")
+        pf = run_us_tiktok_compliance_preflight(
+            text=caption,
+            product_name=str(job_payload.get("product_name") or ""),
+            product_category=cli.product_category,
+            client_rules=cli.compliance_rules_json or {},
+        )
+        if not pf["passed"]:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "message": "发布文案未通过美区 TikTok 合规预检，已拦截禁止下发至店铺发布",
+                    "compliance": pf,
+                },
+            )
+
+        job_payload["store_name"] = store.store_name
+        job_payload["store_platform"] = store.platform
+        job_payload["proxy_profile_tag"] = store.proxy_profile_tag
+        job_payload["compliance_score"] = pf["score"]
+
+    job = EdgeJob(
+        client_id=payload.client_id,
+        job_type=payload.job_type,
+        video_task_id=payload.video_task_id,
+        store_id=payload.store_id,
+        title=payload.title.strip(),
+        payload_json=job_payload,
+        status="PENDING",
+        progress_pct=0,
+        progress_message="已进入该客户专属 Mac mini 边端队列，等待轻节点拉取...",
+    )
+    db.add(job)
+    await db.commit()
+    await db.refresh(job)
+    return _serialize_job(job)
+
+
+@router.post("/claim")
+async def claim_next_edge_job(
+    node: EdgeNode = Depends(_require_active_edge_node),
+    db: AsyncSession = Depends(get_db),
+):
+    """客户 Mac mini 轻节点主动拉取 1 条仅归属于自己 client_id 的待执行任务（严格多租户隔离）。"""
+    node.status = "online"
+    node.last_heartbeat_at = datetime.now(UTC).replace(tzinfo=None)
+
+    job = await db.scalar(
+        select(EdgeJob)
+        .where(EdgeJob.client_id == node.client_id, EdgeJob.status == "PENDING")
+        .order_by(EdgeJob.id.asc())
+        .limit(1)
+    )
+    if not job:
+        await db.commit()
+        return {"job": None, "local_storage_policy": node.local_storage_policy}
+
+    job.status = "CLAIMED"
+    job.node_machine_id = node.machine_id
+    job.progress_pct = 10
+    job.progress_message = f"已被客户 Mac mini 节点 ({node.node_name}) 认领，开始本地执行..."
+    await db.commit()
+    await db.refresh(job)
+    return {
+        "job": _serialize_job(job),
+        "local_storage_policy": node.local_storage_policy,
+        "vault_root_hint": node.vault_root_hint,
+    }
+
+
+@router.post("/jobs/{job_id}/report")
+async def report_edge_job_progress(
+    job_id: int,
+    req: ReportEdgeJobRequest,
+    node: EdgeNode = Depends(_require_active_edge_node),
+    db: AsyncSession = Depends(get_db),
+):
+    """客户 Mac mini 轻节点回传执行进度、本地保险箱路径/SHA-256 或多店铺发布回执。"""
+    job = await db.scalar(select(EdgeJob).where(EdgeJob.id == job_id, EdgeJob.client_id == node.client_id))
+    if not job:
+        raise HTTPException(status_code=404, detail="任务不存在或不属于当前 Mac mini 绑定客户")
+
+    job.status = req.status
+    job.progress_pct = 100 if req.status == "COMPLETED" else req.progress_pct
+    if req.progress_message:
+        job.progress_message = req.progress_message[:255]
+    if req.local_output_path is not None:
+        job.local_output_path = req.local_output_path[:512]
+    if req.local_output_sha256 is not None:
+        job.local_output_sha256 = req.local_output_sha256[:64]
+    # 严格遵守客户存储策略：local_only 模式下不保存公网成片 URL，仅留本机路径与哈希存证
+    if req.preview_video_url is not None and node.local_storage_policy == "sync_preview":
+        job.preview_video_url = req.preview_video_url[:512]
+    if req.publish_receipt:
+        job.publish_receipt_json = req.publish_receipt
+    if req.error_message is not None:
+        job.error_message = req.error_message[:1000]
+
+    await db.commit()
+    await db.refresh(job)
+    return _serialize_job(job)

@@ -1,0 +1,45 @@
+[project]
+name = "ecommerce-ai-video-backend"
+version = "0.1.0"
+description = "电商 AI 视频批量制作系统后端（FastAPI + MySQL + Google GenAI + FFmpeg）"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "greenlet>=3.1.0",
+    "aiomysql>=0.2.0",
+    "pymysql>=1.1.1",
+    "cryptography>=43.0.0",
+    "alembic>=1.14.0",
+    "python-multipart>=0.0.12",
+    "pillow>=11.0.0",
+    "openpyxl>=3.1.5",
+    "pypdf>=5.0.0",
+    "python-docx>=1.1.0",
+    "python-pptx>=1.0.0",
+    "edge-tts>=6.1.12",
+    "google-genai>=1.0.0",
+    "httpx[socks]>=0.27.0",
+    "aiofiles>=24.1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "aiosqlite>=0.20.0",
+]
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

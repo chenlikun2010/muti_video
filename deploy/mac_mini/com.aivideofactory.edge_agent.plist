@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.aivideofactory.edge_agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/aiv_edge/aiv_edge_agent</string>
+    <string>--server</string>
+    <string>https://app.youragency.com</string>
+    <string>--license</string>
+    <string>/opt/aiv_edge/license.lic</string>
+    <string>--vault-dir</string>
+    <string>/opt/aiv_edge/vault</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/opt/aiv_edge</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/opt/aiv_edge/edge_agent.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/opt/aiv_edge/edge_agent.err.log</string>
+</dict>
+</plist>

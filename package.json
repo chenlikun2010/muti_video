@@ -1,0 +1,15 @@
+{
+  "name": "muti_video",
+  "version": "1.0.0",
+  "description": "基于 **Google GenAI 双模型原生串联流水线（Nano Banana 2.1 首尾关键帧锁定 × Omni Flash 1.2 动态音画同出）+ 本地 FFmpeg 零成本混剪总装**，专为个人开发者与电商团队打造。",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}

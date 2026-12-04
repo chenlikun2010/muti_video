@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.aivideofactory.backend</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/aivideofactory/backend/entry_mac_mini.dist/aiv_backend_server</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/opt/aivideofactory</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>API_HOST</key>
+    <string>127.0.0.1</string>
+    <key>API_PORT</key>
+    <string>8000</string>
+    <key>LICENSE_ENFORCEMENT_MODE</key>
+    <string>enforced</string>
+    <key>LICENSE_FILE_PATH</key>
+    <string>/opt/aivideofactory/license.lic</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/opt/aivideofactory/logs/backend.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/opt/aivideofactory/logs/backend.err.log</string>
+</dict>
+</plist>
