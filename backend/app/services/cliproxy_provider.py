@@ -15,6 +15,7 @@ import httpx
 from PIL import Image
 
 from app.core.config import get_settings
+from app.services.edge_rpc_hub import edge_rpc_hub
 
 logger = logging.getLogger(__name__)
 
@@ -126,10 +127,64 @@ class CLIProxyImageProvider:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self.api_base and self.api_key)
+        return bool((self.api_base and self.api_key) or edge_rpc_hub.has_online_session())
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.api_key}"}
+
+    async def _post_cliproxy(
+        self,
+        client: httpx.AsyncClient,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        form_data: dict[str, Any] | None = None,
+        files_spec: list[tuple[str, str, bytes, str]] | None = None,
+        timeout_sec: float = 150.0,
+    ) -> tuple[int, dict[str, Any] | None, str]:
+        """统一 CLIProxy POST 调用：
+        - 若当前客户有在线 Mac mini WSS 轻节点，优先路由到该客户 Mac mini 本机 CLIProxy（使用客户自己的 Google One 账号）；
+        - 否则直连本地/云端配置的 CLIPROXY_API_BASE。
+        返回 (status_code, json_payload_or_none, raw_text)。
+        """
+        if edge_rpc_hub.has_online_session():
+            rpc_payload: dict[str, Any] = {
+                "method": "POST",
+                "path": path,
+                "timeout_sec": timeout_sec,
+            }
+            if json_body is not None:
+                rpc_payload["json"] = json_body
+            if form_data is not None:
+                rpc_payload["data"] = form_data
+            if files_spec:
+                rpc_payload["files"] = [
+                    {
+                        "field": field,
+                        "filename": fname,
+                        "content_type": mime,
+                        "content_b64": base64.b64encode(raw).decode("ascii"),
+                    }
+                    for field, fname, raw, mime in files_spec
+                ]
+            res = await edge_rpc_hub.call_edge("cliproxy_http", rpc_payload, timeout_sec=timeout_sec + 10.0)
+            status_code = int(res.get("status_code") or 502)
+            body_json = res.get("json") if isinstance(res.get("json"), dict) else None
+            body_text = str(res.get("text") or "")
+            return status_code, body_json, body_text
+
+        url = f"{self.api_base}{path}"
+        if files_spec:
+            httpx_files = [(field, (fname, raw, mime)) for field, fname, raw, mime in files_spec]
+            resp = await client.post(url, headers=self._headers(), data=form_data or {}, files=httpx_files)
+        else:
+            resp = await client.post(url, headers=self._headers(), json=json_body or {})
+        try:
+            parsed = resp.json()
+            body_json = parsed if isinstance(parsed, dict) else None
+        except Exception:
+            body_json = None
+        return resp.status_code, body_json, resp.text
 
     @staticmethod
     def _collect_refs(
@@ -184,18 +239,17 @@ class CLIProxyImageProvider:
         full_text = f"{_aspect_to_prompt_hint(aspect_ratio)} {prompt}".strip()
         content_parts.append({"type": "text", "text": full_text})
 
-        resp = await client.post(
-            f"{self.api_base}/chat/completions",
-            headers=self._headers(),
-            json={
+        status_code, payload, raw_text = await self._post_cliproxy(
+            client,
+            "/chat/completions",
+            json_body={
                 "model": model,
                 "messages": [{"role": "user", "content": content_parts}],
             },
+            timeout_sec=120.0,
         )
-        if resp.status_code >= 400:
-            raise CLIProxyAPIError(f"CLIProxy chat/completions({model}) HTTP {resp.status_code}: {resp.text[:300]}")
-
-        payload = resp.json()
+        if status_code >= 400 or payload is None:
+            raise CLIProxyAPIError(f"CLIProxy chat/completions({model}) HTTP {status_code}: {raw_text[:300]}")
         choices = payload.get("choices") or []
         if not choices:
             raise CLIProxyAPIError(f"CLIProxy({model}) 返回空 choices")
@@ -242,36 +296,36 @@ class CLIProxyImageProvider:
         size = _aspect_to_openai_size(aspect_ratio)
         full_prompt = f"{_aspect_to_prompt_hint(aspect_ratio)} {prompt}".strip()
         if ordered_refs:
-            files = []
+            files_spec: list[tuple[str, str, bytes, str]] = []
             for p in ordered_refs:
                 ref_bytes, mime = _prepare_ref_image_bytes(p)
                 fname = p.stem + ".jpg" if mime == "image/jpeg" else p.name
-                files.append(("image[]", (fname, ref_bytes, mime)))
-            resp = await client.post(
-                f"{self.api_base}/images/edits",
-                headers=self._headers(),
-                data={
+                files_spec.append(("image[]", fname, ref_bytes, mime))
+            status_code, payload, raw_text = await self._post_cliproxy(
+                client,
+                "/images/edits",
+                form_data={
                     "model": model,
                     "prompt": full_prompt,
                     "size": size,
                 },
-                files=files,
+                files_spec=files_spec,
+                timeout_sec=135.0,
             )
         else:
-            resp = await client.post(
-                f"{self.api_base}/images/generations",
-                headers=self._headers(),
-                json={
+            status_code, payload, raw_text = await self._post_cliproxy(
+                client,
+                "/images/generations",
+                json_body={
                     "model": model,
                     "prompt": full_prompt,
                     "size": size,
                 },
+                timeout_sec=120.0,
             )
 
-        if resp.status_code >= 400:
-            raise CLIProxyAPIError(f"CLIProxy images({model}) HTTP {resp.status_code}: {resp.text[:300]}")
-
-        payload = resp.json()
+        if status_code >= 400 or payload is None:
+            raise CLIProxyAPIError(f"CLIProxy images({model}) HTTP {status_code}: {raw_text[:300]}")
         data_list = payload.get("data") or []
         if not data_list:
             raise CLIProxyAPIError(f"CLIProxy({model}) 返回空 data 列表")
@@ -407,20 +461,20 @@ class CLIProxyImageProvider:
         async with httpx.AsyncClient(timeout=150.0) as client:
             for model in candidates:
                 try:
-                    resp = await client.post(
-                        f"{self.api_base}/chat/completions",
-                        headers=self._headers(),
-                        json={
+                    status_code, payload, raw_text = await self._post_cliproxy(
+                        client,
+                        "/chat/completions",
+                        json_body={
                             "model": model,
                             "messages": [{"role": "user", "content": content_parts}],
                             "temperature": 0.6,
                         },
+                        timeout_sec=150.0,
                     )
-                    if resp.status_code >= 400:
+                    if status_code >= 400 or payload is None:
                         raise CLIProxyAPIError(
-                            f"CLIProxy chat/completions({model}) HTTP {resp.status_code}: {resp.text[:300]}"
+                            f"CLIProxy chat/completions({model}) HTTP {status_code}: {raw_text[:300]}"
                         )
-                    payload = resp.json()
                     choices = payload.get("choices") or []
                     if not choices:
                         raise CLIProxyAPIError(f"CLIProxy({model}) 返回空 choices")

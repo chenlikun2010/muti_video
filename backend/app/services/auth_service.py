@@ -25,6 +25,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from app.core.config import get_settings
 from app.core.database import get_db, get_session_factory
 from app.models.entities import EdgeNode, UserAccount
+from app.services.edge_rpc_hub import EDGE_CALLER_ROLE, EDGE_TARGET_CLIENT_ID
 
 _PBKDF2_ITERS = 120_000
 
@@ -190,6 +191,7 @@ _AUTH_EXEMPT_EXACT_PATHS = {
     "/api/license/status",
     "/api/edge/heartbeat",
     "/api/edge/claim",
+    "/api/edge/ws",
 }
 
 
@@ -223,16 +225,26 @@ class CloudAuthEnforcementMiddleware(BaseHTTPMiddleware):
 
         auth_header = request.headers.get("authorization")
         factory = get_session_factory()
+        tok_cid = None
+        tok_role = None
         try:
             async with factory() as db:
                 user = await resolve_authenticated_user(auth_header, db, enforce_required=True)
             request.state.current_user_id = user.id if user else None
             request.state.current_user_role = user.role if user else None
             request.state.current_user_client_id = user.client_id if user else None
+            tok_cid = EDGE_TARGET_CLIENT_ID.set(user.client_id if user else None)
+            tok_role = EDGE_CALLER_ROLE.set(user.role if user else None)
         except HTTPException as exc:
             code = "CLIENT_NODES_REVOKED" if exc.status_code == 403 else "AUTH_REQUIRED"
             return JSONResponse(
                 status_code=exc.status_code,
                 content={"detail": exc.detail, "code": code},
             )
-        return await call_next(request)
+        try:
+            return await call_next(request)
+        finally:
+            if tok_cid is not None:
+                EDGE_TARGET_CLIENT_ID.reset(tok_cid)
+            if tok_role is not None:
+                EDGE_CALLER_ROLE.reset(tok_role)

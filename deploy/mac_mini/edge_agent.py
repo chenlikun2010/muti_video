@@ -14,16 +14,20 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import base64
 import hashlib
 import json
 import logging
 import os
 import platform
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -87,7 +91,10 @@ class EdgeAgentRunner:
         license_path: Path | None = None,
         machine_id_override: str | None = None,
         publish_hook_cmd: str = "",
+        cliproxy_base: str = "",
+        cliproxy_key: str = "",
         transport: httpx.AsyncBaseTransport | None = None,
+        cliproxy_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.server_url = server_url.strip().rstrip("/")
         self.vault_dir = (vault_dir or Path.home() / "AIVF_ClientVault").expanduser().resolve()
@@ -96,7 +103,14 @@ class EdgeAgentRunner:
         self.machine_id = (machine_id_override or detected_id).strip()
         self.hw_model = detected_model
         self.publish_hook_cmd = (publish_hook_cmd or os.environ.get("EDGE_PUBLISH_HOOK_CMD") or "").strip()
+        self.cliproxy_base = (
+            cliproxy_base or os.environ.get("CLIPROXY_API_BASE") or "http://127.0.0.1:8317/v1"
+        ).strip().rstrip("/")
+        self.cliproxy_key = (
+            cliproxy_key or os.environ.get("CLIPROXY_API_KEY") or "sk-local-cliproxy"
+        ).strip()
         self._transport = transport
+        self._cliproxy_transport = cliproxy_transport
         self.edge_token: str = ""
         self.client_id: int | None = None
         self.local_storage_policy: str = "local_only"
@@ -266,33 +280,188 @@ class EdgeAgentRunner:
             r_rep.raise_for_status()
             return r_rep.json()
 
+    async def execute_cliproxy_http(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """在客户 Mac mini 本地执行 CLIProxy 请求（调用客户自己的 Google One / CLIProxy 账号）。"""
+        method = str(payload.get("method") or "POST").upper()
+        path = str(payload.get("path") or "/chat/completions")
+        if not path.startswith("/"):
+            path = "/" + path
+        timeout_sec = float(payload.get("timeout_sec") or 150.0)
+        headers = {"Authorization": f"Bearer {self.cliproxy_key}"}
+        kwargs: dict[str, Any] = {"base_url": self.cliproxy_base, "timeout": timeout_sec}
+        if self._cliproxy_transport is not None:
+            kwargs["transport"] = self._cliproxy_transport
+
+        async with httpx.AsyncClient(**kwargs) as cli:
+            files_list = payload.get("files") or []
+            if files_list:
+                httpx_files = [
+                    (
+                        str(f.get("field") or "image[]"),
+                        (
+                            str(f.get("filename") or "ref.jpg"),
+                            base64.b64decode(str(f.get("content_b64") or "")),
+                            str(f.get("content_type") or "image/jpeg"),
+                        ),
+                    )
+                    for f in files_list
+                ]
+                resp = await cli.request(
+                    method,
+                    path,
+                    headers=headers,
+                    data=payload.get("data") or {},
+                    files=httpx_files,
+                )
+            elif "json" in payload and payload["json"] is not None:
+                resp = await cli.request(method, path, headers=headers, json=payload["json"])
+            else:
+                resp = await cli.request(method, path, headers=headers)
+
+        parsed_json: dict[str, Any] | None = None
+        try:
+            obj = resp.json()
+            if isinstance(obj, dict):
+                parsed_json = obj
+        except Exception:
+            parsed_json = None
+        return {
+            "status_code": resp.status_code,
+            "json": parsed_json,
+            "text": resp.text if parsed_json is None else "",
+        }
+
+    async def handle_rpc_request(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """分发处理云端下发的实时边端 RPC 指令。"""
+        if action == "cliproxy_http":
+            return await self.execute_cliproxy_http(payload)
+        if action == "health_check":
+            return {
+                "machine_id": self.machine_id,
+                "hw_model": self.hw_model,
+                "ffmpeg_available": bool(shutil.which("ffmpeg")),
+                "cliproxy_base": self.cliproxy_base,
+                "vault_dir": str(self.vault_dir),
+            }
+        raise RuntimeError(f"不支持的边端 RPC 指令: {action}")
+
+    def _ws_url(self) -> str:
+        base = self.server_url
+        if base.startswith("https://"):
+            ws_base = "wss://" + base[len("https://") :]
+        elif base.startswith("http://"):
+            ws_base = "ws://" + base[len("http://") :]
+        else:
+            ws_base = "ws://" + base
+        return f"{ws_base}/api/edge/ws?token={quote(self.edge_token, safe='')}"
+
+    async def run_ws_rpc_loop(self) -> None:
+        """维持与云端中心平台的 WSS 加密长连接，实时承接本机 CLIProxy / Flow 指令。"""
+        import websockets
+
+        while True:
+            try:
+                if not self.edge_token:
+                    await self.heartbeat()
+                ws_url = self._ws_url()
+                logger.info("连接云端 Edge WSS 实时执行通道: %s", ws_url.split("?")[0])
+                async with websockets.connect(
+                    ws_url,
+                    max_size=50 * 1024 * 1024,
+                    ping_interval=25,
+                    ping_timeout=25,
+                ) as ws:
+                    send_lock = asyncio.Lock()
+
+                    async def _send_json(obj: dict[str, Any]) -> None:
+                        async with send_lock:
+                            await ws.send(json.dumps(obj, ensure_ascii=False))
+
+                    async def _keepalive() -> None:
+                        while True:
+                            await asyncio.sleep(25)
+                            await _send_json({"type": "ping"})
+
+                    async def _run_one_rpc(req_id: str, action: str, payload: dict[str, Any]) -> None:
+                        try:
+                            data = await self.handle_rpc_request(action, payload)
+                            await _send_json({"type": "rpc_response", "req_id": req_id, "ok": True, "data": data})
+                        except Exception as exc:
+                            logger.warning("Edge RPC(%s) 执行失败: %s", action, exc)
+                            await _send_json(
+                                {"type": "rpc_response", "req_id": req_id, "ok": False, "error": str(exc)[:600]}
+                            )
+
+                    ka_task = asyncio.create_task(_keepalive())
+                    try:
+                        async for raw in ws:
+                            try:
+                                msg = json.loads(raw)
+                            except Exception:
+                                continue
+                            if not isinstance(msg, dict):
+                                continue
+                            mtype = msg.get("type")
+                            if mtype == "welcome":
+                                logger.info(
+                                    "Edge WSS 通道已就绪: client_id=%s machine_id=%s cliproxy=%s",
+                                    msg.get("client_id"),
+                                    msg.get("machine_id"),
+                                    self.cliproxy_base,
+                                )
+                            elif mtype == "rpc_request":
+                                req_id = str(msg.get("req_id") or "")
+                                action = str(msg.get("action") or "")
+                                payload = msg.get("payload") if isinstance(msg.get("payload"), dict) else {}
+                                asyncio.create_task(_run_one_rpc(req_id, action, payload))
+                    finally:
+                        ka_task.cancel()
+                        await asyncio.gather(ka_task, return_exceptions=True)
+            except Exception as exc:
+                logger.warning("Edge WSS 通道断开，5 秒后重新心跳并重连: %s", exc)
+                self.edge_token = ""
+                await asyncio.sleep(5)
+
 
 async def _run_loop(args: argparse.Namespace) -> int:
     runner = EdgeAgentRunner(
         server_url=args.server,
         vault_dir=Path(args.vault_dir),
         license_path=Path(args.license) if args.license else None,
+        cliproxy_base=args.cliproxy_base,
+        cliproxy_key=args.cliproxy_key,
     )
-    logger.info("Mac mini 轻节点启动: machine_id=%s server=%s vault=%s", runner.machine_id, runner.server_url, runner.vault_dir)
+    logger.info(
+        "Mac mini 轻节点启动: machine_id=%s server=%s vault=%s cliproxy=%s",
+        runner.machine_id,
+        runner.server_url,
+        runner.vault_dir,
+        runner.cliproxy_base,
+    )
     if args.once:
         res = await runner.run_once()
         print(json.dumps(res or {"idle": True}, ensure_ascii=False, indent=2))
         return 0
-    while True:
-        try:
-            await runner.run_once()
-        except Exception as exc:
-            logger.warning("边端轮询异常，%ss 后重试: %s", args.interval, exc)
-        time.sleep(max(3, args.interval))
+
+    async def _poll_loop() -> None:
+        while True:
+            try:
+                await runner.run_once()
+            except Exception as exc:
+                logger.warning("边端轮询异常，%ss 后重试: %s", args.interval, exc)
+            await asyncio.sleep(max(3, args.interval))
+
+    await asyncio.gather(_poll_loop(), runner.run_ws_rpc_loop())
+    return 0
 
 
 def main() -> int:
-    import asyncio
-
     parser = argparse.ArgumentParser(description="客户 Mac mini 轻量边端执行器（零平台源码）")
-    parser.add_argument("--server", required=True, help="己方中心平台地址（如 https://app.youragency.com）")
+    parser.add_argument("--server", required=True, help="己方中心平台地址（如 https://video.fckvip.cn）")
     parser.add_argument("--license", default="", help="可选：硬件绑定 license.lic 文件路径")
     parser.add_argument("--vault-dir", default="~/AIVF_ClientVault", help="客户私有视频与素材本地存储目录")
+    parser.add_argument("--cliproxy-base", default="", help="本机 CLIProxy 地址（默认 http://127.0.0.1:8317/v1）")
+    parser.add_argument("--cliproxy-key", default="", help="本机 CLIProxy API Key")
     parser.add_argument("--interval", type=int, default=8, help="拉取任务轮询间隔（秒）")
     parser.add_argument("--once", action="store_true", help="仅执行一轮心跳与拉单后退出")
     args = parser.parse_args()

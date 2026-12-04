@@ -145,9 +145,14 @@ class GenAIProvider:
     ) -> tuple[str, GenerationMeta]:
         """通用多模态文本/JSON 剧本生成：优先走本地 CLIProxy（绕过 AI Studio 额度限制），失败时回退直连 Gemini。"""
         t0 = time.perf_counter()
+        from app.services.edge_rpc_hub import edge_rpc_hub
+
         cliproxy_ready = bool(
-            (self.settings.cliproxy_api_base or "").strip()
-            and (self.settings.cliproxy_api_key or "").strip()
+            (
+                (self.settings.cliproxy_api_base or "").strip()
+                and (self.settings.cliproxy_api_key or "").strip()
+            )
+            or edge_rpc_hub.has_online_session()
         )
         if bool(self.settings.prefer_cliproxy_script) and cliproxy_ready:
             from app.services.cliproxy_provider import CLIProxyImageProvider
@@ -350,9 +355,14 @@ class GenAIProvider:
                 logger.warning("Google Flow 生图失败，自动尝试 CLIProxy/备选生图模型: %s", exc)
 
         # 1. 优先支持 CLIProxy 本地代理文生图/图生图模型（gemini-3.1-flash-image / gpt-image-2）
+        from app.services.edge_rpc_hub import edge_rpc_hub
+
         cliproxy_ready = bool(
-            (self.settings.cliproxy_api_base or "").strip()
-            and (self.settings.cliproxy_api_key or "").strip()
+            (
+                (self.settings.cliproxy_api_base or "").strip()
+                and (self.settings.cliproxy_api_key or "").strip()
+            )
+            or edge_rpc_hub.has_online_session()
         )
         explicit_cliproxy = raw_img_override in ("cliproxy_auto", "cliproxy_gemini", "cliproxy_gpt")
         auto_use_cliproxy = (

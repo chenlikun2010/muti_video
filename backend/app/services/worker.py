@@ -8,7 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_session_factory
-from app.models.entities import BatchJob, VideoTask
+from app.models.entities import BatchJob, Product, VideoTask
+from app.services.edge_rpc_hub import EDGE_CALLER_ROLE, EDGE_TARGET_CLIENT_ID
 from app.services.pipeline import execute_task_step
 
 logger = logging.getLogger(__name__)
@@ -129,7 +130,19 @@ class MySQLTaskWorker:
                     )
                     try:
                         async with factory() as exec_db:
-                            await execute_task_step(exec_db, task_id)
+                            t_row = await exec_db.scalar(select(VideoTask).where(VideoTask.id == task_id))
+                            task_client_id: int | None = None
+                            if t_row and t_row.product_id:
+                                p_row = await exec_db.scalar(select(Product).where(Product.id == t_row.product_id))
+                                if p_row and p_row.client_id is not None:
+                                    task_client_id = int(p_row.client_id)
+                            tok_cid = EDGE_TARGET_CLIENT_ID.set(task_client_id)
+                            tok_role = EDGE_CALLER_ROLE.set("worker")
+                            try:
+                                await execute_task_step(exec_db, task_id)
+                            finally:
+                                EDGE_TARGET_CLIENT_ID.reset(tok_cid)
+                                EDGE_CALLER_ROLE.reset(tok_role)
                     finally:
                         hb_task.cancel()
                         await asyncio.gather(hb_task, return_exceptions=True)

@@ -1,0 +1,209 @@
+"""云端中心平台 ↔ 客户 Mac mini 轻节点实时 WSS RPC 路由中心。
+
+核心设计：
+- 每个出海客户在自己的 Mac mini 上运行独立的 CLIProxy（绑定该客户自己的 Google One 账号）与浏览器自动化；
+- 客户 Mac mini 无需公网 IP，主动与云端建立加密 WSS 长连接（/api/edge/ws）；
+- 当云端任意工作台（图文视频 / 单品视频 / 剧情短剧 / 智能剪辑 / Skill Agent）发起 CLIProxy 文本/生图或
+  Google Flow 生视频请求时，通过本 Hub 毫秒级路由到该客户专属的在线 Mac mini 执行，彻底消除多客户排队与串号风控。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import WebSocket
+
+logger = logging.getLogger(__name__)
+
+# 当前请求 / 后台 Worker 任务上下文绑定的目标客户 ID 与调用角色
+EDGE_TARGET_CLIENT_ID: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "edge_target_client_id", default=None
+)
+EDGE_CALLER_ROLE: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "edge_caller_role", default=None
+)
+
+
+class EdgeRPCError(RuntimeError):
+    """边端 WSS RPC 调用失败（节点离线、超时或客户机本地执行异常）。"""
+
+
+@dataclass
+class ConnectedEdgeSession:
+    client_id: int
+    machine_id: str
+    websocket: WebSocket
+    connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    last_pong_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    capabilities: list[str] = field(default_factory=list)
+
+
+class EdgeRPCHub:
+    """进程内异步 WebSocket RPC 路由表（支持多客户严格隔离与请求-响应 Future 匹配）。"""
+
+    def __init__(self) -> None:
+        # client_id -> {machine_id: ConnectedEdgeSession}
+        self._sessions: dict[int, dict[str, ConnectedEdgeSession]] = {}
+        # req_id -> Future[dict[str, Any]]
+        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
+        # req_id -> machine_id（断连时快速 fail 对应在途请求）
+        self._pending_owner: dict[str, str] = {}
+
+    def register(
+        self,
+        client_id: int,
+        machine_id: str,
+        websocket: WebSocket,
+        capabilities: list[str] | None = None,
+    ) -> ConnectedEdgeSession:
+        cid = int(client_id)
+        session = ConnectedEdgeSession(
+            client_id=cid,
+            machine_id=machine_id,
+            websocket=websocket,
+            capabilities=list(capabilities or ["cliproxy_http", "render_video", "store_publish"]),
+        )
+        self._sessions.setdefault(cid, {})[machine_id] = session
+        logger.info("Edge WSS 节点已上线: client_id=%s machine_id=%s", cid, machine_id)
+        return session
+
+    def unregister(self, client_id: int, machine_id: str, websocket: WebSocket | None = None) -> None:
+        cid = int(client_id)
+        bucket = self._sessions.get(cid)
+        if bucket:
+            cur = bucket.get(machine_id)
+            if cur is not None and (websocket is None or cur.websocket is websocket):
+                bucket.pop(machine_id, None)
+            if not bucket:
+                self._sessions.pop(cid, None)
+        # 快速唤醒并失败该节点所有未完成的在途 RPC
+        stale_ids = [rid for rid, mid in list(self._pending_owner.items()) if mid == machine_id]
+        for rid in stale_ids:
+            self._pending_owner.pop(rid, None)
+            fut = self._pending.pop(rid, None)
+            if fut and not fut.done():
+                fut.set_exception(EdgeRPCError(f"客户 Mac mini 节点 {machine_id} 连接已断开"))
+        logger.info("Edge WSS 节点已下线: client_id=%s machine_id=%s", cid, machine_id)
+
+    def touch(self, client_id: int, machine_id: str) -> None:
+        sess = (self._sessions.get(int(client_id)) or {}).get(machine_id)
+        if sess:
+            sess.last_pong_at = datetime.now(UTC)
+
+    def resolve_session(
+        self,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+    ) -> ConnectedEdgeSession | None:
+        """按严格多租户隔离规则解析目标在线 Mac mini 节点：
+        - 指定 client_id 时：仅返回该 client_id 名下在线节点，绝不跨客户串单；
+        - 未指定 client_id 且调用者为 admin / worker（未绑定客户的历史商品）时：若存在唯一或在线节点则复用。
+        """
+        eff_cid = client_id if client_id is not None else EDGE_TARGET_CLIENT_ID.get()
+        eff_role = caller_role if caller_role is not None else EDGE_CALLER_ROLE.get()
+
+        if eff_cid is not None:
+            bucket = self._sessions.get(int(eff_cid)) or {}
+            if not bucket:
+                return None
+            # 优先返回最近活跃的节点
+            return max(bucket.values(), key=lambda s: s.last_pong_at)
+
+        # 未显式归属 client_id 时，仅允许 admin 或后台未归属商品 worker 使用默认在线节点
+        if eff_role in ("admin", "worker", None):
+            all_sessions = [s for bucket in self._sessions.values() for s in bucket.values()]
+            if not all_sessions:
+                return None
+            return max(all_sessions, key=lambda s: s.last_pong_at)
+        return None
+
+    def has_online_session(self, client_id: int | None = None, caller_role: str | None = None) -> bool:
+        return self.resolve_session(client_id=client_id, caller_role=caller_role) is not None
+
+    def list_online_summary(self, client_id: int | None = None) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for cid, bucket in self._sessions.items():
+            if client_id is not None and int(cid) != int(client_id):
+                continue
+            for sess in bucket.values():
+                rows.append(
+                    {
+                        "client_id": sess.client_id,
+                        "machine_id": sess.machine_id,
+                        "capabilities": sess.capabilities,
+                        "connected_at": sess.connected_at.isoformat(),
+                        "last_pong_at": sess.last_pong_at.isoformat(),
+                    }
+                )
+        return rows
+
+    def handle_incoming_message(self, client_id: int, machine_id: str, msg: dict[str, Any]) -> None:
+        msg_type = str(msg.get("type") or "")
+        if msg_type == "ping":
+            self.touch(client_id, machine_id)
+            return
+        if msg_type == "rpc_response":
+            self.touch(client_id, machine_id)
+            req_id = str(msg.get("req_id") or "")
+            self._pending_owner.pop(req_id, None)
+            fut = self._pending.pop(req_id, None)
+            if fut and not fut.done():
+                if msg.get("ok"):
+                    fut.set_result(msg.get("data") if isinstance(msg.get("data"), dict) else {"result": msg.get("data")})
+                else:
+                    fut.set_exception(EdgeRPCError(str(msg.get("error") or "客户 Mac mini 执行失败")))
+
+    async def call_edge(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+        timeout_sec: float = 150.0,
+    ) -> dict[str, Any]:
+        session = self.resolve_session(client_id=client_id, caller_role=caller_role)
+        if session is None:
+            raise EdgeRPCError("当前客户无在线 Mac mini 轻节点（请确认客户 Mac mini 客户端已启动并连上云端）")
+
+        req_id = f"rpc-{uuid.uuid4().hex[:16]}"
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[dict[str, Any]] = loop.create_future()
+        self._pending[req_id] = fut
+        self._pending_owner[req_id] = session.machine_id
+
+        try:
+            await session.websocket.send_json(
+                {
+                    "type": "rpc_request",
+                    "req_id": req_id,
+                    "action": action,
+                    "payload": payload,
+                }
+            )
+            return await asyncio.wait_for(fut, timeout=timeout_sec)
+        except asyncio.TimeoutError as exc:
+            self._pending.pop(req_id, None)
+            self._pending_owner.pop(req_id, None)
+            raise EdgeRPCError(f"客户 Mac mini ({session.machine_id}) 执行 {action} 超时（>{int(timeout_sec)}s）") from exc
+        except Exception:
+            self._pending.pop(req_id, None)
+            self._pending_owner.pop(req_id, None)
+            raise
+
+    def reset_for_tests(self) -> None:
+        self._sessions.clear()
+        for fut in self._pending.values():
+            if not fut.done():
+                fut.cancel()
+        self._pending.clear()
+        self._pending_owner.clear()
+
+
+edge_rpc_hub = EdgeRPCHub()

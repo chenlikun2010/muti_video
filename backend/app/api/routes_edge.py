@@ -19,19 +19,20 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import get_db, get_session_factory
 from app.models.entities import ClientProfile, ClientStore, EdgeJob, EdgeNode, UserAccount
 from app.services.auth_service import (
     assert_client_access,
     get_optional_current_user,
     require_admin_user,
 )
+from app.services.edge_rpc_hub import edge_rpc_hub
 from app.services.license_guard import verify_license_dict
 from app.services.us_tiktok_compliance import run_us_tiktok_compliance_preflight
 
@@ -380,6 +381,72 @@ async def create_edge_job(
     return _serialize_job(job)
 
 
+@router.get("/rpc-status")
+async def get_edge_rpc_status(
+    client_id: int | None = Query(default=None),
+    user: UserAccount | None = Depends(get_optional_current_user),
+):
+    """查询当前通过 WSS 长连接在线、可承接实时 CLIProxy / Google Flow 路由的 Mac mini 节点。"""
+    eff_cid = client_id
+    if user is not None and user.role != "admin":
+        eff_cid = user.client_id
+    sessions = edge_rpc_hub.list_online_summary(client_id=eff_cid)
+    return {"online_count": len(sessions), "sessions": sessions}
+
+
+@router.websocket("/ws")
+async def edge_node_websocket(websocket: WebSocket):
+    """客户 Mac mini 轻节点实时 WSS RPC 长连接通道（凭 heartbeat 签发的 edge.* 令牌鉴权）。"""
+    token = (websocket.query_params.get("token") or websocket.headers.get("x-edge-token") or "").strip()
+    if not token:
+        await websocket.close(code=4401, reason="缺少边端令牌")
+        return
+    try:
+        claims = _verify_edge_token(token)
+        machine_id = str(claims["m"])
+    except HTTPException as exc:
+        await websocket.close(code=4401, reason=str(exc.detail or "边端令牌无效"))
+        return
+
+    factory = get_session_factory()
+    async with factory() as db:
+        node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == machine_id))
+        if not node or node.status == "revoked":
+            await websocket.close(code=4403, reason="节点未注册或已被吊销")
+            return
+        client_id = int(node.client_id)
+        caps = list(node.capabilities_json or [])
+        node.status = "online"
+        node.last_heartbeat_at = datetime.now(UTC).replace(tzinfo=None)
+        await db.commit()
+
+    await websocket.accept()
+    edge_rpc_hub.register(client_id=client_id, machine_id=machine_id, websocket=websocket, capabilities=caps)
+    try:
+        await websocket.send_json({"type": "welcome", "client_id": client_id, "machine_id": machine_id})
+        while True:
+            raw_msg = await websocket.receive_json()
+            if not isinstance(raw_msg, dict):
+                continue
+            if raw_msg.get("type") == "ping":
+                edge_rpc_hub.touch(client_id, machine_id)
+                async with factory() as hb_db:
+                    n = await hb_db.scalar(select(EdgeNode).where(EdgeNode.machine_id == machine_id))
+                    if not n or n.status == "revoked":
+                        await websocket.close(code=4403, reason="节点已被云端吊销")
+                        return
+                    n.status = "online"
+                    n.last_heartbeat_at = datetime.now(UTC).replace(tzinfo=None)
+                    await hb_db.commit()
+                await websocket.send_json({"type": "pong"})
+                continue
+            edge_rpc_hub.handle_incoming_message(client_id, machine_id, raw_msg)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        edge_rpc_hub.unregister(client_id=client_id, machine_id=machine_id, websocket=websocket)
+
+
 @router.post("/claim")
 async def claim_next_edge_job(
     node: EdgeNode = Depends(_require_active_edge_node),
@@ -443,3 +510,69 @@ async def report_edge_job_progress(
     await db.commit()
     await db.refresh(job)
     return _serialize_job(job)
+
+
+@router.get("/rpc-status")
+async def get_edge_rpc_status(
+    client_id: int | None = Query(default=None),
+    user: UserAccount | None = Depends(get_optional_current_user),
+):
+    """查询当前通过 WSS 长连接在线、可承接实时 CLIProxy / Google Flow 路由的 Mac mini 节点。"""
+    eff_cid = client_id
+    if user is not None and user.role != "admin":
+        eff_cid = user.client_id
+    sessions = edge_rpc_hub.list_online_summary(client_id=eff_cid)
+    return {"online_count": len(sessions), "sessions": sessions}
+
+
+@router.websocket("/ws")
+async def edge_node_websocket(websocket: WebSocket):
+    """客户 Mac mini 轻节点实时 WSS RPC 长连接通道（凭 heartbeat 签发的 edge.* 令牌鉴权）。"""
+    token = (websocket.query_params.get("token") or websocket.headers.get("x-edge-token") or "").strip()
+    if not token:
+        await websocket.close(code=4401, reason="缺少边端令牌")
+        return
+    try:
+        claims = _verify_edge_token(token)
+        machine_id = str(claims["m"])
+    except HTTPException as exc:
+        await websocket.close(code=4401, reason=str(exc.detail or "边端令牌无效"))
+        return
+
+    factory = get_session_factory()
+    async with factory() as db:
+        node = await db.scalar(select(EdgeNode).where(EdgeNode.machine_id == machine_id))
+        if not node or node.status == "revoked":
+            await websocket.close(code=4403, reason="节点未注册或已被吊销")
+            return
+        client_id = int(node.client_id)
+        caps = list(node.capabilities_json or [])
+        node.status = "online"
+        node.last_heartbeat_at = datetime.now(UTC).replace(tzinfo=None)
+        await db.commit()
+
+    await websocket.accept()
+    edge_rpc_hub.register(client_id=client_id, machine_id=machine_id, websocket=websocket, capabilities=caps)
+    try:
+        await websocket.send_json({"type": "welcome", "client_id": client_id, "machine_id": machine_id})
+        while True:
+            raw_msg = await websocket.receive_json()
+            if not isinstance(raw_msg, dict):
+                continue
+            if raw_msg.get("type") == "ping":
+                edge_rpc_hub.touch(client_id, machine_id)
+                async with factory() as hb_db:
+                    n = await hb_db.scalar(select(EdgeNode).where(EdgeNode.machine_id == machine_id))
+                    if not n or n.status == "revoked":
+                        await websocket.close(code=4403, reason="节点已被云端吊销")
+                        return
+                    n.status = "online"
+                    n.last_heartbeat_at = datetime.now(UTC).replace(tzinfo=None)
+                    await hb_db.commit()
+                await websocket.send_json({"type": "pong"})
+                continue
+            edge_rpc_hub.handle_incoming_message(client_id, machine_id, raw_msg)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        edge_rpc_hub.unregister(client_id=client_id, machine_id=machine_id, websocket=websocket)
