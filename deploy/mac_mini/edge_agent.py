@@ -367,6 +367,7 @@ class EdgeAgentRunner:
                 logger.info("连接云端 Edge WSS 实时执行通道: %s", ws_url.split("?")[0])
                 async with websockets.connect(
                     ws_url,
+                    proxy=None,
                     max_size=50 * 1024 * 1024,
                     ping_interval=25,
                     ping_timeout=25,
