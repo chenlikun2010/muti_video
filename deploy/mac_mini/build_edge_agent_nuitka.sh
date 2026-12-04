@@ -42,6 +42,7 @@ mkdir -p "$OUT_DIR"
 "$PYTHON_BIN" -m nuitka \
   --onefile \
   --assume-yes-for-downloads \
+  --include-package=websockets \
   --output-dir="$OUT_DIR" \
   --output-filename="aiv_edge_agent" \
   "$ENTRY_PY"
