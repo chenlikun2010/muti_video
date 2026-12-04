@@ -23,6 +23,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import time
 from pathlib import Path
@@ -365,9 +366,18 @@ class EdgeAgentRunner:
                     await self.heartbeat()
                 ws_url = self._ws_url()
                 logger.info("连接云端 Edge WSS 实时执行通道: %s", ws_url.split("?")[0])
+                ssl_ctx = None
+                if ws_url.startswith("wss://"):
+                    try:
+                        import certifi
+
+                        ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+                    except Exception:
+                        ssl_ctx = ssl.create_default_context()
                 async with websockets.connect(
                     ws_url,
                     proxy=None,
+                    ssl=ssl_ctx,
                     max_size=50 * 1024 * 1024,
                     ping_interval=25,
                     ping_timeout=25,
