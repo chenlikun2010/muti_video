@@ -25,7 +25,9 @@ import re
 import shutil
 import ssl
 import subprocess
+import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -94,6 +96,7 @@ class EdgeAgentRunner:
         publish_hook_cmd: str = "",
         cliproxy_base: str = "",
         cliproxy_key: str = "",
+        gflow_bin: str = "",
         transport: httpx.AsyncBaseTransport | None = None,
         cliproxy_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -110,6 +113,8 @@ class EdgeAgentRunner:
         self.cliproxy_key = (
             cliproxy_key or os.environ.get("CLIPROXY_API_KEY") or "sk-local-cliproxy"
         ).strip()
+        self.gflow_bin_override = (gflow_bin or os.environ.get("GFLOW_BIN") or "").strip()
+        self._gflow_lock = asyncio.Lock()
         self._transport = transport
         self._cliproxy_transport = cliproxy_transport
         self.edge_token: str = ""
@@ -332,15 +337,253 @@ class EdgeAgentRunner:
             "text": resp.text if parsed_json is None else "",
         }
 
+    def _resolve_gflow_bin(self) -> str:
+        candidates = [
+            self.gflow_bin_override,
+            shutil.which("gflow") or "",
+            str(Path.home() / ".local" / "bin" / "gflow"),
+            "/opt/homebrew/bin/gflow",
+            "/usr/local/bin/gflow",
+        ]
+        for c in candidates:
+            if c and Path(c).exists():
+                return str(Path(c))
+        return ""
+
+    def _list_gflow_project_ids(self, gflow_bin: str) -> list[str]:
+        pids: list[str] = []
+        try:
+            res = subprocess.run(
+                [gflow_bin, "data", "list", "projects"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            for line in (res.stdout or "").splitlines():
+                s = line.strip()
+                if not s.startswith("{"):
+                    continue
+                obj = json.loads(s)
+                pid = str(obj.get("project_id") or "").strip()
+                if pid and pid not in pids:
+                    pids.append(pid)
+                if len(pids) >= 4:
+                    break
+        except Exception:
+            pass
+        return pids
+
+    @staticmethod
+    def _classify_gflow_err(output: str) -> tuple[str, str]:
+        low = (output or "").lower()
+        if any(k in low for k in ("not authenticated", "auth login", "login required", "session expired", "unauthorized", "sign in")):
+            return "auth", f"GFLOW_AUTH_ERROR: 客户 Mac mini Google Flow 未登录或会话已过期，请在本机执行 gflow auth login --browser chrome ({output[:220]})"
+        if any(k in low for k in ("insufficient credits", "quota", "credit", "limit reached", "out of credits")):
+            return "quota", f"GFLOW_QUOTA_ERROR: 客户 Mac mini Google Flow 积分/配额不足 ({output[:220]})"
+        return "api", f"gflow 执行失败: {output[:320]}"
+
+    async def _upload_edge_artifact(self, local_path: Path) -> str:
+        """将客户机生成的 MP4/JPG 上传至云端 /api/edge/artifacts（使用 X-Edge-Token）。"""
+        if not self.edge_token:
+            await self.heartbeat()
+        async with self._client(timeout=180.0) as client:
+            with local_path.open("rb") as f:
+                resp = await client.post(
+                    "/api/edge/artifacts",
+                    headers={"X-Edge-Token": self.edge_token},
+                    files={"file": (local_path.name, f.read(), "application/octet-stream")},
+                )
+            resp.raise_for_status()
+            return str(resp.json()["rel_path"])
+
+    async def execute_gflow_video(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """在客户 Mac mini 本地串行执行 `gflow video i2v`（消费客户自己的 Google One 会员积分）。"""
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            raise RuntimeError("客户 Mac mini 未安装 gflow-cli，请先执行 uv tool install gflow-cli")
+
+        first_b64 = str(payload.get("first_frame_b64") or "").strip()
+        if not first_b64:
+            raise RuntimeError("gflow_generate_video 缺少 first_frame_b64")
+        last_b64 = str(payload.get("last_frame_b64") or "").strip()
+        prompt = str(payload.get("prompt") or "").strip()
+        pg_safe_prompt = str(payload.get("pg_safe_prompt") or "").strip()
+        aspect_ratio = str(payload.get("aspect_ratio") or "9:16").strip()
+        primary_model = str(payload.get("model") or "omni-1.2-flash").strip()
+        fallback_model = str(payload.get("fallback_model") or "").strip()
+        want_native = bool(payload.get("want_native_audio", False))
+        timeout_sec = max(60, int(payload.get("timeout_sec") or 300))
+
+        async with self._gflow_lock:
+            pids = await asyncio.to_thread(self._list_gflow_project_ids, gflow_bin)
+            pid_choice = pids[0] if pids else ""
+            with tempfile.TemporaryDirectory(prefix="edge_gflow_vid_") as tmp_dir:
+                tmp = Path(tmp_dir)
+                ff_path = tmp / "first_frame.jpg"
+                ff_path.write_bytes(base64.b64decode(first_b64))
+                lf_path: Path | None = None
+                if last_b64:
+                    lf_path = tmp / "last_frame.jpg"
+                    lf_path.write_bytes(base64.b64decode(last_b64))
+                out_mp4 = tmp / f"gflow_{uuid.uuid4().hex[:10]}.mp4"
+
+                attempts: list[tuple[str, str, bool, bool]] = [(prompt, primary_model, bool(lf_path), want_native)]
+                if pg_safe_prompt and pg_safe_prompt != prompt:
+                    attempts.append((pg_safe_prompt, primary_model, False, want_native))
+                if fallback_model and fallback_model != primary_model:
+                    attempts.append((pg_safe_prompt or prompt, fallback_model, False, False))
+
+                last_err_kind = "api"
+                last_err_msg = ""
+                for p_txt, mdl, use_end, has_nat in attempts:
+                    out_mp4.unlink(missing_ok=True)
+                    cmd = [
+                        gflow_bin,
+                        "video",
+                        "i2v",
+                        "--model",
+                        mdl,
+                        "--aspect",
+                        aspect_ratio,
+                        "--initial-frame",
+                        str(ff_path),
+                        "--out-file",
+                        str(out_mp4),
+                        "--json",
+                    ]
+                    if use_end and lf_path is not None:
+                        cmd.extend(["--end-frame", str(lf_path)])
+                    if pid_choice:
+                        cmd.extend(["--project", pid_choice])
+                    cmd.append(p_txt)
+
+                    res = await asyncio.to_thread(
+                        subprocess.run,
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout_sec,
+                    )
+                    if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 0:
+                        # 同步归档到客户本地保险箱目录
+                        cid = int(self.client_id or 0)
+                        vault_out = self.vault_dir / f"client_{cid}" / "gflow_outputs"
+                        vault_out.mkdir(parents=True, exist_ok=True)
+                        archived = vault_out / out_mp4.name
+                        shutil.copy2(out_mp4, archived)
+                        digest = sha256_file(archived)
+
+                        artifact_rel = ""
+                        video_b64 = ""
+                        try:
+                            artifact_rel = await self._upload_edge_artifact(archived)
+                        except Exception as up_exc:
+                            logger.warning("上传 gflow 视频至 /api/edge/artifacts 失败，降级 base64 回传: %s", up_exc)
+                            video_b64 = base64.b64encode(archived.read_bytes()).decode("ascii")
+
+                        return {
+                            "model": mdl,
+                            "has_native_audio": has_nat and ("omni" in mdl.lower()),
+                            "artifact_rel_path": artifact_rel,
+                            "video_b64": video_b64,
+                            "local_vault_path": str(archived),
+                            "sha256": digest,
+                            "size_bytes": archived.stat().st_size,
+                        }
+
+                    combined = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+                    last_err_kind, last_err_msg = self._classify_gflow_err(combined)
+                    if last_err_kind in ("auth", "quota"):
+                        return {"error_kind": last_err_kind, "error": last_err_msg}
+
+                raise RuntimeError(last_err_msg or "gflow video 生成未产生有效视频文件")
+
+    async def execute_gflow_image(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """在客户 Mac mini 本地串行执行 `gflow image t2i/i2i`（消费客户自己的 Google One 积分）。"""
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            raise RuntimeError("客户 Mac mini 未安装 gflow-cli，请先执行 uv tool install gflow-cli")
+
+        prompt = str(payload.get("prompt") or "").strip()
+        aspect_ratio = str(payload.get("aspect_ratio") or "9:16").strip()
+        model = str(payload.get("model") or "nano2.1").strip()
+        refs_b64 = payload.get("refs_b64") or []
+        timeout_sec = max(60, int(payload.get("timeout_sec") or 300))
+
+        async with self._gflow_lock:
+            pids = await asyncio.to_thread(self._list_gflow_project_ids, gflow_bin)
+            pid_choice = pids[0] if pids else ""
+            with tempfile.TemporaryDirectory(prefix="edge_gflow_img_") as tmp_dir:
+                tmp = Path(tmp_dir)
+                ref_paths: list[Path] = []
+                for idx, b64_str in enumerate(refs_b64[:10]):
+                    if not b64_str:
+                        continue
+                    rp = tmp / f"ref_{idx}.jpg"
+                    rp.write_bytes(base64.b64decode(str(b64_str)))
+                    ref_paths.append(rp)
+                out_img = tmp / f"gflow_{uuid.uuid4().hex[:10]}.jpg"
+
+                cmd = [
+                    gflow_bin,
+                    "image",
+                    "i2i" if ref_paths else "t2i",
+                    "--model",
+                    model,
+                    "--aspect",
+                    aspect_ratio,
+                    "--out-file",
+                    str(out_img),
+                    "--json",
+                ]
+                if pid_choice:
+                    cmd.extend(["--project", pid_choice])
+                for rp in ref_paths:
+                    cmd.extend(["--ref", str(rp)])
+                cmd.append(prompt)
+
+                res = await asyncio.to_thread(
+                    subprocess.run,
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_sec,
+                )
+                if res.returncode == 0 and out_img.exists() and out_img.stat().st_size > 0:
+                    cid = int(self.client_id or 0)
+                    vault_out = self.vault_dir / f"client_{cid}" / "gflow_outputs"
+                    vault_out.mkdir(parents=True, exist_ok=True)
+                    archived = vault_out / out_img.name
+                    shutil.copy2(out_img, archived)
+                    return {
+                        "model": model,
+                        "image_b64": base64.b64encode(archived.read_bytes()).decode("ascii"),
+                        "local_vault_path": str(archived),
+                        "sha256": sha256_file(archived),
+                    }
+
+                combined = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+                err_kind, err_msg = self._classify_gflow_err(combined)
+                if err_kind in ("auth", "quota"):
+                    raise RuntimeError(err_msg)
+                raise RuntimeError(err_msg or "gflow image 生成失败")
+
     async def handle_rpc_request(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         """分发处理云端下发的实时边端 RPC 指令。"""
         if action == "cliproxy_http":
             return await self.execute_cliproxy_http(payload)
+        if action == "gflow_generate_video":
+            return await self.execute_gflow_video(payload)
+        if action == "gflow_generate_image":
+            return await self.execute_gflow_image(payload)
         if action == "health_check":
+            gb = self._resolve_gflow_bin()
             return {
                 "machine_id": self.machine_id,
                 "hw_model": self.hw_model,
                 "ffmpeg_available": bool(shutil.which("ffmpeg")),
+                "gflow_available": bool(gb),
+                "gflow_bin": gb,
                 "cliproxy_base": self.cliproxy_base,
                 "vault_dir": str(self.vault_dir),
             }
@@ -441,6 +684,7 @@ async def _run_loop(args: argparse.Namespace) -> int:
         license_path=Path(args.license) if args.license else None,
         cliproxy_base=args.cliproxy_base,
         cliproxy_key=args.cliproxy_key,
+        gflow_bin=args.gflow_bin,
     )
     logger.info(
         "Mac mini 轻节点启动: machine_id=%s server=%s vault=%s cliproxy=%s",
@@ -473,6 +717,7 @@ def main() -> int:
     parser.add_argument("--vault-dir", default="~/AIVF_ClientVault", help="客户私有视频与素材本地存储目录")
     parser.add_argument("--cliproxy-base", default="", help="本机 CLIProxy 地址（默认 http://127.0.0.1:8317/v1）")
     parser.add_argument("--cliproxy-key", default="", help="本机 CLIProxy API Key")
+    parser.add_argument("--gflow-bin", default="", help="本机 gflow-cli 可执行文件路径（留空自动探测）")
     parser.add_argument("--interval", type=int, default=8, help="拉取任务轮询间隔（秒）")
     parser.add_argument("--once", action="store_true", help="仅执行一轮心跳与拉单后退出")
     args = parser.parse_args()

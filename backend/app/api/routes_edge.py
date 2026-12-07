@@ -19,7 +19,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -381,6 +381,50 @@ async def create_edge_job(
     return _serialize_job(job)
 
 
+@router.post("/artifacts")
+async def upload_edge_artifact(
+    file: UploadFile = File(...),
+    node: EdgeNode = Depends(_require_active_edge_node),
+):
+    """客户 Mac mini 轻节点上传本机生成的临时产物（如 Google Flow MP4/JPG），供云端继续后续剪辑/配音总装。"""
+    import uuid
+    from pathlib import Path
+
+    settings = get_settings()
+    raw_name = (file.filename or "artifact.bin").strip()
+    ext = Path(raw_name).suffix.lower()
+    if ext not in (".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav"):
+        ext = ".bin"
+    rel_dir = Path("edge_artifacts") / f"client_{int(node.client_id)}"
+    target_dir = settings.storage_root / rel_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    artifact_id = f"ea_{uuid.uuid4().hex[:16]}"
+    target_path = target_dir / f"{artifact_id}{ext}"
+
+    hasher = hashlib.sha256()
+    total_bytes = 0
+    with target_path.open("wb") as out_f:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            out_f.write(chunk)
+            hasher.update(chunk)
+            total_bytes += len(chunk)
+
+    if total_bytes <= 0:
+        target_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="上传的边端产物文件为空")
+
+    rel_path = (rel_dir / f"{artifact_id}{ext}").as_posix()
+    return {
+        "artifact_id": artifact_id,
+        "rel_path": rel_path,
+        "size_bytes": total_bytes,
+        "sha256": hasher.hexdigest(),
+    }
+
+
 @router.get("/rpc-status")
 async def get_edge_rpc_status(
     client_id: int | None = Query(default=None),
@@ -510,6 +554,50 @@ async def report_edge_job_progress(
     await db.commit()
     await db.refresh(job)
     return _serialize_job(job)
+
+
+@router.post("/artifacts")
+async def upload_edge_artifact(
+    file: UploadFile = File(...),
+    node: EdgeNode = Depends(_require_active_edge_node),
+):
+    """客户 Mac mini 轻节点上传本机生成的临时产物（如 Google Flow MP4/JPG），供云端继续后续剪辑/配音总装。"""
+    import uuid
+    from pathlib import Path
+
+    settings = get_settings()
+    raw_name = (file.filename or "artifact.bin").strip()
+    ext = Path(raw_name).suffix.lower()
+    if ext not in (".mp4", ".mov", ".webm", ".jpg", ".jpeg", ".png", ".webp", ".mp3", ".wav"):
+        ext = ".bin"
+    rel_dir = Path("edge_artifacts") / f"client_{int(node.client_id)}"
+    target_dir = settings.storage_root / rel_dir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    artifact_id = f"ea_{uuid.uuid4().hex[:16]}"
+    target_path = target_dir / f"{artifact_id}{ext}"
+
+    hasher = hashlib.sha256()
+    total_bytes = 0
+    with target_path.open("wb") as out_f:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            out_f.write(chunk)
+            hasher.update(chunk)
+            total_bytes += len(chunk)
+
+    if total_bytes <= 0:
+        target_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="上传的边端产物文件为空")
+
+    rel_path = (rel_dir / f"{artifact_id}{ext}").as_posix()
+    return {
+        "artifact_id": artifact_id,
+        "rel_path": rel_path,
+        "size_bytes": total_bytes,
+        "sha256": hasher.hexdigest(),
+    }
 
 
 @router.get("/rpc-status")

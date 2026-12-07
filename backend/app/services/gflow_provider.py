@@ -112,13 +112,25 @@ def _gflow_env() -> dict[str, str]:
 
 
 def get_gflow_status_cached(ttl_sec: float = 45.0) -> dict[str, Any]:
-    """只读探测本地 gflow 安装与登录 profile 状态（带内存缓存，零积分消耗，不启动浏览器）。"""
+    """只读探测本地 gflow 安装与登录 profile 状态（带内存缓存，零积分消耗，不启动浏览器）。
+    若云端无本地 gflow-cli 但当前客户已有在线 Mac mini WSS 轻节点，则直接返回边端就绪状态。
+    """
     global _STATUS_CACHE
+    from app.services.edge_rpc_hub import edge_rpc_hub
+
+    gflow_bin = resolve_gflow_bin()
+    if not gflow_bin and edge_rpc_hub.has_online_session():
+        return {
+            "installed": True,
+            "auth_ok": True,
+            "bin_path": "edge_wss_mac_mini",
+            "message": "已通过 WSS 边端通道连接客户 Mac mini 轻节点执行 Google Flow (gflow-cli)",
+        }
+
     now = time.monotonic()
     if _STATUS_CACHE and (now - _STATUS_CACHE[0]) < ttl_sec:
         return dict(_STATUS_CACHE[1])
 
-    gflow_bin = resolve_gflow_bin()
     if not gflow_bin:
         result = {
             "installed": False,
@@ -653,10 +665,6 @@ class GFlowProvider:
         global _GFLOW_LAST_CALL_TS
         self.last_clip_has_native_audio = False
 
-        gflow_bin = resolve_gflow_bin()
-        if not gflow_bin:
-            raise GFlowAPIError("未找到本地 gflow CLI 可执行文件，请先安装 gflow-cli")
-
         if not first_frame_path or not first_frame_path.exists():
             raise GFlowAPIError(f"首帧参考图不存在: {first_frame_path}")
 
@@ -716,6 +724,84 @@ class GFlowProvider:
             if want_native
             else ""
         )
+
+        # 优先路由到当前客户在线的 Mac mini 轻节点执行本机 gflow-cli（使用客户独立 Google One 会员与海外代理）
+        from app.services.edge_rpc_hub import EdgeRPCError, edge_rpc_hub
+
+        if edge_rpc_hub.has_online_session():
+            import base64
+            from app.services.cliproxy_provider import _prepare_ref_image_bytes
+
+            ff_bytes, _ = _prepare_ref_image_bytes(first_frame_path)
+            lf_b64 = ""
+            if has_end_frame and last_frame_path is not None:
+                lf_bytes, _ = _prepare_ref_image_bytes(last_frame_path)
+                lf_b64 = base64.b64encode(lf_bytes).decode("ascii")
+
+            primary_model = (
+                "omni-1.2-flash"
+                if (want_native or drama_mode)
+                else (getattr(self.settings, "gflow_model", None) or "veo-lite").strip()
+            )
+            fallback_model = "" if strict_omni_only else ("veo-lite" if primary_model != "veo-lite" else "veo-fast")
+            edge_timeout = max(360.0, float(self.settings.gflow_timeout_sec or 300) + 90.0)
+            try:
+                res = await edge_rpc_hub.call_edge(
+                    "gflow_generate_video",
+                    {
+                        "prompt": primary_prompt,
+                        "pg_safe_prompt": pg_safe_native_prompt,
+                        "aspect_ratio": gflow_aspect,
+                        "model": primary_model,
+                        "fallback_model": fallback_model,
+                        "want_native_audio": want_native,
+                        "strict_omni_only": strict_omni_only,
+                        "first_frame_b64": base64.b64encode(ff_bytes).decode("ascii"),
+                        "last_frame_b64": lf_b64,
+                        "timeout_sec": int(self.settings.gflow_timeout_sec or 300),
+                    },
+                    timeout_sec=edge_timeout,
+                )
+            except EdgeRPCError as exc:
+                msg = str(exc)
+                low_m = msg.lower()
+                if "gflow_auth_error" in low_m or "auth login" in low_m or "登录" in msg:
+                    raise GFlowAuthError(msg) from exc
+                if "gflow_quota_error" in low_m or "积分不足" in msg or "quota" in low_m:
+                    raise GFlowQuotaError(msg) from exc
+                raise GFlowAPIError(f"客户 Mac mini 执行 Google Flow 生视频失败: {msg}") from exc
+
+            err_kind = str(res.get("error_kind") or "")
+            if err_kind == "auth":
+                raise GFlowAuthError(str(res.get("error") or "客户 Mac mini Google Flow 登录已过期"))
+            if err_kind == "quota":
+                raise GFlowQuotaError(str(res.get("error") or "客户 Mac mini Google Flow 积分不足"))
+
+            artifact_rel = str(res.get("artifact_rel_path") or "").strip()
+            video_b64 = str(res.get("video_b64") or "").strip()
+            if artifact_rel:
+                src_path = (self.settings.storage_root / artifact_rel).resolve()
+                if not src_path.exists():
+                    raise GFlowAPIError(f"边端上传的 Google Flow 视频产物缺失: {artifact_rel}")
+                shutil.copy2(src_path, output_video_path)
+            elif video_b64:
+                output_video_path.write_bytes(base64.b64decode(video_b64))
+            else:
+                raise GFlowAPIError("客户 Mac mini 未返回 Google Flow 视频产物")
+
+            self.last_clip_has_native_audio = bool(res.get("has_native_audio", want_native))
+            actual_model = str(res.get("model") or primary_model)
+            logger.info(
+                "Google Flow (Edge Mac mini) 生视频成功: model=%s native_audio=%s bytes=%d",
+                actual_model,
+                self.last_clip_has_native_audio,
+                output_video_path.stat().st_size,
+            )
+            return actual_model
+
+        gflow_bin = resolve_gflow_bin()
+        if not gflow_bin:
+            raise GFlowAPIError("未找到本地 gflow CLI 可执行文件，且当前客户无在线 Mac mini 轻节点")
         fallback_silent_prompt = _build_ultra_safe_silent_prompt(
             has_end_frame,
             visual_prompt=prompt,
@@ -950,11 +1036,7 @@ class GFlowProvider:
         返回：(jpeg_bytes, actual_model_name)
         """
         global _GFLOW_LAST_CALL_TS
-        from app.services.cliproxy_provider import _normalize_to_jpeg
-
-        gflow_bin = resolve_gflow_bin()
-        if not gflow_bin:
-            raise GFlowAPIError("未找到本地 gflow CLI 可执行文件，请先安装 gflow-cli")
+        from app.services.cliproxy_provider import _normalize_to_jpeg, _prepare_ref_image_bytes
 
         # 去重保持精确参考图编号顺序（base_frame_path 优先作为 Image 1，上限 10 张与 nano2.1 对齐）
         ordered_refs: list[Path] = []
@@ -978,6 +1060,59 @@ class GFlowProvider:
         if len(clean_prompt) > 2400:
             clean_prompt = clean_prompt[:2400]
         img_model = (model or "nano2.1").strip()
+
+        # 优先路由到当前客户在线的 Mac mini 轻节点执行本机 gflow-cli 生图
+        from app.services.edge_rpc_hub import EdgeRPCError, edge_rpc_hub
+
+        if edge_rpc_hub.has_online_session():
+            import base64
+
+            refs_b64: list[str] = []
+            for rp in ordered_refs:
+                rb, _ = _prepare_ref_image_bytes(rp)
+                refs_b64.append(base64.b64encode(rb).decode("ascii"))
+            edge_timeout = max(180.0, float(self.settings.gflow_timeout_sec or 300) + 30.0)
+            try:
+                res = await edge_rpc_hub.call_edge(
+                    "gflow_generate_image",
+                    {
+                        "prompt": clean_prompt,
+                        "aspect_ratio": gflow_aspect,
+                        "model": img_model,
+                        "refs_b64": refs_b64,
+                        "timeout_sec": int(self.settings.gflow_timeout_sec or 300),
+                    },
+                    timeout_sec=edge_timeout,
+                )
+            except EdgeRPCError as exc:
+                msg = str(exc)
+                low_m = msg.lower()
+                if "gflow_auth_error" in low_m or "auth login" in low_m or "登录" in msg:
+                    raise GFlowAuthError(msg) from exc
+                if "gflow_quota_error" in low_m or "积分不足" in msg or "quota" in low_m:
+                    raise GFlowQuotaError(msg) from exc
+                raise GFlowAPIError(f"客户 Mac mini 执行 Google Flow 生图失败: {msg}") from exc
+
+            artifact_rel = str(res.get("artifact_rel_path") or "").strip()
+            image_b64 = str(res.get("image_b64") or "").strip()
+            if artifact_rel:
+                src_path = (self.settings.storage_root / artifact_rel).resolve()
+                if not src_path.exists():
+                    raise GFlowAPIError(f"边端上传的 Google Flow 图片产物缺失: {artifact_rel}")
+                raw_img = src_path.read_bytes()
+            elif image_b64:
+                raw_img = base64.b64decode(image_b64)
+            else:
+                raise GFlowAPIError("客户 Mac mini 未返回 Google Flow 图片产物")
+
+            jpeg_bytes = _normalize_to_jpeg(raw_img, aspect_ratio=gflow_aspect)
+            actual_model = str(res.get("model") or img_model)
+            logger.info("Google Flow (Edge Mac mini) 生图成功: model=%s bytes=%d", actual_model, len(jpeg_bytes))
+            return jpeg_bytes, actual_model
+
+        gflow_bin = resolve_gflow_bin()
+        if not gflow_bin:
+            raise GFlowAPIError("未找到本地 gflow CLI 可执行文件，且当前客户无在线 Mac mini 轻节点")
 
         cooldown = max(0.0, float(self.settings.gflow_cooldown_sec or 3.5))
         timeout_sec = max(60, int(self.settings.gflow_timeout_sec or 300))
