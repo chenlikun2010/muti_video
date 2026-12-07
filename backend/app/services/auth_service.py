@@ -193,6 +193,8 @@ _AUTH_EXEMPT_EXACT_PATHS = {
     "/api/edge/claim",
     "/api/edge/artifacts",
     "/api/edge/ws",
+    "/api/a2a/tools-schema",
+    "/api/a2a/tasks",
 }
 
 
