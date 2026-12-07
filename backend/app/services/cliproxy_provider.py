@@ -144,9 +144,12 @@ class CLIProxyImageProvider:
     ) -> tuple[int, dict[str, Any] | None, str]:
         """统一 CLIProxy POST 调用：
         - 若当前客户有在线 Mac mini WSS 轻节点，优先路由到该客户 Mac mini 本机 CLIProxy（使用客户自己的 Google One 账号）；
+        - 若客户 Mac mini 本机 CLIProxy 尚未登录谷歌模型返回 4xx/5xx 或调用失败，且云端自身也配置了 CLIPROXY_API_BASE，
+          则自动平滑回退到云端 CLIProxy 兜底，避免阻塞国内测试；
         - 否则直连本地/云端配置的 CLIPROXY_API_BASE。
         返回 (status_code, json_payload_or_none, raw_text)。
         """
+        cloud_configured = bool(self.api_base and self.api_key)
         if edge_rpc_hub.has_online_session():
             rpc_payload: dict[str, Any] = {
                 "method": "POST",
@@ -167,11 +170,23 @@ class CLIProxyImageProvider:
                     }
                     for field, fname, raw, mime in files_spec
                 ]
-            res = await edge_rpc_hub.call_edge("cliproxy_http", rpc_payload, timeout_sec=timeout_sec + 10.0)
-            status_code = int(res.get("status_code") or 502)
-            body_json = res.get("json") if isinstance(res.get("json"), dict) else None
-            body_text = str(res.get("text") or "")
-            return status_code, body_json, body_text
+            try:
+                res = await edge_rpc_hub.call_edge("cliproxy_http", rpc_payload, timeout_sec=timeout_sec + 10.0)
+                status_code = int(res.get("status_code") or 502)
+                body_json = res.get("json") if isinstance(res.get("json"), dict) else None
+                body_text = str(res.get("text") or "")
+                if status_code < 400 or not cloud_configured:
+                    return status_code, body_json, body_text
+                logger.warning(
+                    "客户 Mac mini 本机 CLIProxy(%s) 返回 HTTP %s，自动回退云端 CLIProxy(%s) 兜底",
+                    path,
+                    status_code,
+                    self.api_base,
+                )
+            except Exception as edge_exc:
+                if not cloud_configured:
+                    raise
+                logger.warning("客户 Mac mini 本机 CLIProxy(%s) 异常(%s)，自动回退云端 CLIProxy 兜底", path, edge_exc)
 
         url = f"{self.api_base}{path}"
         if files_spec:
