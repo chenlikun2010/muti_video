@@ -991,6 +991,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sync: false }),
     }),
+  resumeAgentSession: (runId: number) =>
+    request<AgentRun>(`/api/agent/sessions/${runId}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sync: false }),
+    }),
   switchSessionAudioSyncMode: (
     runId: number,
     audio_sync_mode: "auto_lip_align" | "native_audio" | "tts_fixed"

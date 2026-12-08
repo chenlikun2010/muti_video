@@ -1771,6 +1771,14 @@ class ConversationalShortDramaEngine:
         })
         steps: list[dict[str, Any]] = []
 
+        # 若当前会话处于 FAILED / CANCELLED 状态，且用户回复「继续 / 重试 / 断点续跑 / 恢复」，直接触发断点续跑（保留已完成素材）
+        if run.status in ("FAILED", "CANCELLED") and re.search(
+            r"(继续|重试|断点续跑|接着生成|恢复生成|重新尝试|resume|retry)",
+            user_text,
+            re.IGNORECASE,
+        ):
+            return await self.resume_failed_session(db=db, run_id=run.id, sync=False)
+
         # 匹配「把第N段台词改成：XXX」/「第N段改成XXX」
         m_line = re.search(
             r"第\s*(\d+)\s*(?:段|镜|幕)[^：:\n]*?(?:改成|改为|换成|修改为)[：:\s]*[「“\"']?(.+?)[」”\"']?$",
@@ -2219,8 +2227,11 @@ class ConversationalShortDramaEngine:
                 if await _is_run_cancelled(db, run_id):
                     raise asyncio.CancelledError("用户已手动结束任务")
                 clip_out = clips_dir / f"clip_{seg['index']:02d}.mp4"
-                # 已生成过的探针段自动复用，不重复扣费！
-                if seg.get("clip_rel_path") and clip_out.exists() and clip_out.stat().st_size > 1024:
+                # 已生成过的探针段或断点续跑前已落盘的分段视频自动复用，绝不重复扣费！
+                if clip_out.exists() and clip_out.stat().st_size > 1024:
+                    if not seg.get("clip_rel_path"):
+                        seg["clip_rel_path"] = f"agent_sessions/run_{run_id}/clips/{clip_out.name}"
+                        seg["clip_url"] = self.storage.to_media_url(seg["clip_rel_path"])
                     continue
                 first_rel = seg.get("first_frame_rel_path")
                 if not first_rel:
@@ -2282,6 +2293,10 @@ class ConversationalShortDramaEngine:
                         f"说话人：{seg.get('speaker') or '无'}，目标镜长：{timing['target_clip_duration_sec']}s）"
                     ),
                 })
+                # 逐段增量持久化至数据库：若后续分段异常失败，已完成分段绝不丢失，断点续跑可直接跳过！
+                plan["usage_logs"] = usage_logs
+                run.plan_json = copy.deepcopy(plan)
+                await db.commit()
 
         # 若仅跑第 1 段探针：同步做第 1 镜逐镜对齐，返回带同步声音的探针试看卡片
         if probe_only:
@@ -3479,16 +3494,95 @@ class ConversationalShortDramaEngine:
             raise ValueError("会话不存在")
         plan = copy.deepcopy(run.plan_json or {})
         messages = copy.deepcopy(run.messages_json or [])
+        clips_dir = self._run_dir(run_id) / "clips"
         for seg in plan.get("segments", []):
-            # 清空旧 clip 引用，强制按最新锁定首帧和声画脚本全部重新生成
+            # 清空旧 clip 引用及落盘缓存，强制按最新锁定首帧和声画脚本全部重新生成
             seg["clip_rel_path"] = None
             seg["clip_url"] = None
+            old_clip = clips_dir / f"clip_{seg['index']:02d}.mp4"
+            if old_clip.exists():
+                try:
+                    old_clip.unlink()
+                except OSError:
+                    pass
 
         messages.append({
             "id": f"msg_{len(messages) + 1}",
             "role": "user",
             "created_at": _now_hms(),
             "content": "按当前最新修改后的定妆照、锁定首帧与语音时间轴，重新生成全片视频",
+        })
+        run.plan_json = plan
+        run.messages_json = messages
+        run.pending_questions_json = []
+        run.status = "RENDERING"
+        run.current_stage = "rendering_video"
+        await db.commit()
+
+        if sync:
+            return await self._run_phase3_video_and_deliver(db, run_id, probe_only=False)
+        _register_bg_task(run.id, self._run_phase3_bg(run_id, probe_only=False))
+        await db.refresh(run)
+        return run
+
+    async def resume_failed_session(self, db: AsyncSession, run_id: int, sync: bool = False) -> AgentRun:
+        """
+        断点续跑（用于 FAILED / CANCELLED 会话）：
+        - 自动检测前置素材完成进度，完整保留已有定妆照、固定空场景、锁定首帧及已生成的分段视频；
+        - 若缺少锁定首帧则续跑 Phase 2（定妆照与首帧），否则直接续跑 Phase 3（跳过已完成分段，仅生成剩余分段并合成成片）。
+        """
+        run = await db.scalar(select(AgentRun).where(AgentRun.id == run_id))
+        if not run:
+            raise ValueError("会话不存在")
+        if run.status in ("RUNNING", "RENDERING"):
+            raise ValueError("当前任务正在后台执行中，无需重复触发续跑")
+
+        plan = copy.deepcopy(run.plan_json or {})
+        messages = copy.deepcopy(run.messages_json or [])
+        segments = plan.get("segments") or []
+        clips_dir = self._run_dir(run_id) / "clips"
+
+        # 同步扫描磁盘上已落盘的分段视频，防止旧版未及时入库导致重复生成
+        reused_clips = 0
+        for seg in segments:
+            clip_out = clips_dir / f"clip_{seg['index']:02d}.mp4"
+            if clip_out.exists() and clip_out.stat().st_size > 1024:
+                if not seg.get("clip_rel_path"):
+                    seg["clip_rel_path"] = f"agent_sessions/run_{run_id}/clips/{clip_out.name}"
+                    seg["clip_url"] = self.storage.to_media_url(seg["clip_rel_path"])
+                reused_clips += 1
+
+        all_frames_ready = bool(segments) and all(
+            seg.get("first_frame_rel_path")
+            and self.storage.resolve_local_path(str(seg["first_frame_rel_path"])).exists()
+            for seg in segments
+        )
+
+        if not all_frames_ready:
+            messages.append({
+                "id": f"msg_{len(messages) + 1}",
+                "role": "user",
+                "created_at": _now_hms(),
+                "content": "断点续跑：保留已完成素材，继续补全定妆照与分镜锁定首帧",
+            })
+            run.plan_json = plan
+            run.messages_json = messages
+            run.pending_questions_json = []
+            run.status = "RUNNING"
+            run.current_stage = "generating_casting"
+            await db.commit()
+            if sync:
+                return await self._run_phase2_casting_and_frames(db, run_id)
+            _register_bg_task(run.id, self._run_phase2_bg(run_id))
+            await db.refresh(run)
+            return run
+
+        reuse_note = f"（已自动复用 {reused_clips}/{len(segments)} 段已生成视频）" if reused_clips else ""
+        messages.append({
+            "id": f"msg_{len(messages) + 1}",
+            "role": "user",
+            "created_at": _now_hms(),
+            "content": f"断点续跑：保留已完成定妆照与锁定首帧，继续生成剩余分段视频并合成成片{reuse_note}",
         })
         run.plan_json = plan
         run.messages_json = messages

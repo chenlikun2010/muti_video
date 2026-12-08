@@ -331,6 +331,25 @@ async def rerender_all_session_shots(
     return _to_run_out(run)
 
 
+@router.post("/sessions/{run_id}/resume", response_model=AgentRunOut)
+async def resume_failed_session(
+    run_id: int,
+    payload: SessionRerenderAllRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """断点续跑失败/中断的 Skill Agent 会话：完整保留已完成的定妆照、锁定首帧与已生成视频片段，仅继续未完成步骤。"""
+    engine = ConversationalShortDramaEngine()
+    try:
+        run = await engine.resume_failed_session(
+            db=db,
+            run_id=run_id,
+            sync=bool(payload.sync) if payload is not None else False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _to_run_out(run)
+
+
 @router.post("/sessions/{run_id}/audio-sync-mode", response_model=AgentRunOut)
 async def switch_session_audio_sync_mode(
     run_id: int,
