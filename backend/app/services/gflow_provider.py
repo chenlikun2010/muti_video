@@ -746,31 +746,65 @@ class GFlowProvider:
             fallback_model = "" if strict_omni_only else ("veo-lite" if primary_model != "veo-lite" else "veo-fast")
             # 允许多任务在客户单台 Mac mini 的 _gflow_lock 上串行排队（单镜自身执行超时仍由 payload.timeout_sec 严格约束）
             edge_timeout = max(1200.0, float(self.settings.gflow_timeout_sec or 300) * 3.0)
-            try:
-                res = await edge_rpc_hub.call_edge_failover(
-                    "gflow_generate_video",
-                    {
-                        "prompt": primary_prompt,
-                        "pg_safe_prompt": pg_safe_native_prompt,
-                        "aspect_ratio": gflow_aspect,
-                        "model": primary_model,
-                        "fallback_model": fallback_model,
-                        "want_native_audio": want_native,
-                        "strict_omni_only": strict_omni_only,
-                        "first_frame_b64": base64.b64encode(ff_bytes).decode("ascii"),
-                        "last_frame_b64": lf_b64,
-                        "timeout_sec": int(self.settings.gflow_timeout_sec or 300),
-                    },
-                    timeout_sec=edge_timeout,
-                )
-            except EdgeRPCError as exc:
-                msg = str(exc)
+            b64_ff = base64.b64encode(ff_bytes).decode("ascii")
+            # 云端逐次受控尝试，遇到 WAF / 限流 / 未登录 / 配额错误立即止损，绝不在边端 1 秒内连发 3 次触发风控加剧
+            cloud_attempts: list[tuple[str, str, str, bool]] = [(primary_prompt, primary_model, lf_b64, want_native)]
+            if pg_safe_native_prompt and pg_safe_native_prompt != primary_prompt:
+                cloud_attempts.append((pg_safe_native_prompt, primary_model, "", want_native))
+            if fallback_model and fallback_model != primary_model:
+                cloud_attempts.append((pg_safe_native_prompt or primary_prompt, fallback_model, "", False))
+
+            res: dict[str, Any] = {}
+            last_edge_exc: EdgeRPCError | None = None
+            for att_idx, (att_prompt, att_model, att_lf, att_native) in enumerate(cloud_attempts):
+                try:
+                    res = await edge_rpc_hub.call_edge_failover(
+                        "gflow_generate_video",
+                        {
+                            "prompt": att_prompt,
+                            "pg_safe_prompt": "",
+                            "aspect_ratio": gflow_aspect,
+                            "model": att_model,
+                            "fallback_model": "",
+                            "want_native_audio": att_native,
+                            "strict_omni_only": strict_omni_only,
+                            "first_frame_b64": b64_ff,
+                            "last_frame_b64": att_lf,
+                            "timeout_sec": int(self.settings.gflow_timeout_sec or 300),
+                        },
+                        timeout_sec=edge_timeout,
+                    )
+                    last_edge_exc = None
+                    break
+                except EdgeRPCError as exc:
+                    last_edge_exc = exc
+                    low_e = str(exc).lower()
+                    # WAF 风控、未登录、积分不足、断连或超时均不可通过换提示词解决，立即停止重试保护账号
+                    if any(
+                        k in low_e
+                        for k in (
+                            "waf",
+                            "unusual_activity",
+                            "gflow_auth_error",
+                            "auth login",
+                            "no profile",
+                            "gflow_quota_error",
+                            "insufficient credits",
+                            "连接已断开",
+                            "超时",
+                            "无在线",
+                        )
+                    ) or att_idx + 1 >= len(cloud_attempts):
+                        break
+
+            if last_edge_exc is not None:
+                msg = str(last_edge_exc)
                 low_m = msg.lower()
                 if "gflow_auth_error" in low_m or "auth login" in low_m or "登录" in msg:
-                    raise GFlowAuthError(msg) from exc
+                    raise GFlowAuthError(msg) from last_edge_exc
                 if "gflow_quota_error" in low_m or "积分不足" in msg or "quota" in low_m:
-                    raise GFlowQuotaError(msg) from exc
-                raise GFlowAPIError(f"客户 Mac mini 执行 Google Flow 生视频失败: {msg}") from exc
+                    raise GFlowQuotaError(msg) from last_edge_exc
+                raise GFlowAPIError(f"客户 Mac mini 执行 Google Flow 生视频失败: {msg}") from last_edge_exc
 
             err_kind = str(res.get("error_kind") or "")
             if err_kind == "auth":

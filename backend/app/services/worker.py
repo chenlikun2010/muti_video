@@ -30,6 +30,20 @@ class MySQLTaskWorker:
 
     async def start(self) -> None:
         self._stop_event.clear()
+        # 进程启动时立即回收上一次进程重启遗留的孤儿锁（包括 SCRIPTING 阶段）
+        try:
+            async with get_session_factory()() as boot_db:
+                await boot_db.execute(
+                    update(VideoTask)
+                    .where(
+                        VideoTask.locked_at.is_not(None),
+                        VideoTask.status.in_(["SCRIPTING", "CASTING_GEN", "KEYFRAME_GEN", "VIDEO_GEN", "POST_PROCESS"]),
+                    )
+                    .values(locked_by=None, locked_at=None)
+                )
+                await boot_db.commit()
+        except Exception as exc:
+            logger.warning("启动清理遗留任务锁异常（忽略继续）: %s", exc)
         concurrency = max(1, self.settings.worker_concurrency)
         for i in range(concurrency):
             t = asyncio.create_task(self._loop(f"{self.worker_id}-w{i}"), name=f"video-worker-{i}")
@@ -85,7 +99,7 @@ class MySQLTaskWorker:
         stmt = (
             select(VideoTask)
             .where(
-                VideoTask.status.in_(["PENDING", "CASTING_GEN", "KEYFRAME_GEN", "VIDEO_GEN", "POST_PROCESS"]),
+                VideoTask.status.in_(["PENDING", "SCRIPTING", "CASTING_GEN", "KEYFRAME_GEN", "VIDEO_GEN", "POST_PROCESS"]),
                 VideoTask.locked_at.is_(None),
                 or_(
                     VideoTask.batch_job_id.is_(None),

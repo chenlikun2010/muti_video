@@ -3,7 +3,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.services.cliproxy_provider import CLIProxyAPIError, CLIProxyImageProvider
+from app.services.cliproxy_provider import (
+    CLIProxyAPIError,
+    CLIProxyImageProvider,
+    _MODEL_COOLDOWN_UNTIL,
+)
 from app.services.edge_rpc_hub import EdgeRPCError, EdgeRPCHub
 
 
@@ -77,12 +81,15 @@ async def test_cliproxy_image_provider_retries_last_candidate_on_transient_504()
             raise CLIProxyAPIError("CLIProxy images(gpt-image-2) HTTP 504: Gateway Timeout")
         return fake_jpg
 
-    with (
-        patch.object(p, "_call_chat_image_model", side_effect=fake_chat),
-        patch.object(p, "_call_openai_image_model", side_effect=fake_openai),
-        patch("asyncio.sleep", new=AsyncMock()),
-    ):
-        img, used_model = await p.generate_image("test prompt", ref_image_paths=[])
-        assert used_model == "gpt-image-2"
-        assert img == fake_jpg
-        assert calls == ["gemini-3.1-flash-image", "gpt-image-2", "gpt-image-2"]
+    try:
+        with (
+            patch.object(p, "_call_chat_image_model", side_effect=fake_chat),
+            patch.object(p, "_call_openai_image_model", side_effect=fake_openai),
+            patch("asyncio.sleep", new=AsyncMock()),
+        ):
+            img, used_model = await p.generate_image("test prompt", ref_image_paths=[])
+            assert used_model == "gpt-image-2"
+            assert img == fake_jpg
+            assert calls == ["gemini-3.1-flash-image", "gpt-image-2", "gpt-image-2"]
+    finally:
+        _MODEL_COOLDOWN_UNTIL.clear()

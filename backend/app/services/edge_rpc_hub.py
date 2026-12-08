@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -59,6 +60,11 @@ class EdgeRPCHub:
         self._node_cooldown: dict[tuple[str, str], float] = {}
         # (machine_id, action) -> 最近一次节点级故障摘要（便于管理端观测）
         self._node_last_error: dict[tuple[str, str], str] = {}
+        # machine_id -> 单节点 gflow 串行锁与上次完成时间（云端统一节流 + 多机自动均衡，避免 0 间隔连发触发异常活动限流）
+        self._node_gflow_locks: dict[str, asyncio.Lock] = {}
+        self._node_gflow_inflight: dict[str, int] = {}
+        self._node_last_gflow_end: dict[str, float] = {}
+        self.gflow_min_interval_sec: float = float(os.getenv("EDGE_GFLOW_PACE_SEC", "20.0"))
 
     def register(
         self,
@@ -147,13 +153,16 @@ class EdgeRPCHub:
         client_id: int | None = None,
         caller_role: str | None = None,
     ) -> list[ConnectedEdgeSession]:
-        """按「未处于故障冷却 → 最近活跃」排序的候选节点列表（仍严格遵守多租户隔离）。"""
+        """按「未处于故障冷却 → 当前排队最少 → 距上次 gflow 调用最久 → 最近活跃」排序（多节点自动负载均衡）。"""
         now = time.monotonic()
         sessions = self._eligible_sessions(client_id=client_id, caller_role=caller_role)
+        is_gflow = action.startswith("gflow_")
 
-        def _key(s: ConnectedEdgeSession) -> tuple[int, float]:
+        def _key(s: ConnectedEdgeSession) -> tuple[int, int, float, float]:
             cooled = self._node_cooldown.get((s.machine_id, action), 0.0) > now
-            return (1 if cooled else 0, -s.last_pong_at.timestamp())
+            inflight = self._node_gflow_inflight.get(s.machine_id, 0) if is_gflow else 0
+            last_end = self._node_last_gflow_end.get(s.machine_id, 0.0) if is_gflow else 0.0
+            return (1 if cooled else 0, inflight, last_end, -s.last_pong_at.timestamp())
 
         return sorted(sessions, key=_key)
 
@@ -175,7 +184,7 @@ class EdgeRPCHub:
             "session expired", "securityerror", "preread_flow_cookies", "uiselectordrift",
             "ui-selector-drift", "selector drift", "未安装 gflow", "连接已断开", "超时",
             "timeout", "gflow_quota_error", "insufficient credits", "out of credits", "积分",
-            "登录",
+            "登录", "wafrejectionerror", "waf-rejection", "public_error_unusual_activity", "unusual_activity",
         )
         return any(k in low for k in keys)
 
@@ -200,21 +209,39 @@ class EdgeRPCHub:
             raise EdgeRPCError("当前客户无在线 Mac mini 轻节点（请确认客户 Mac mini 客户端已启动并连上云端）")
 
         errors: list[str] = []
+        is_gflow_video = action == "gflow_generate_video"
         for sess in candidates[: max(1, max_nodes)]:
+            mid = sess.machine_id
             try:
-                res = await self._call_session(sess, action, payload, timeout_sec=timeout_sec)
+                if is_gflow_video:
+                    lock = self._node_gflow_locks.setdefault(mid, asyncio.Lock())
+                    self._node_gflow_inflight[mid] = self._node_gflow_inflight.get(mid, 0) + 1
+                    try:
+                        async with lock:
+                            gap = self.gflow_min_interval_sec - (time.monotonic() - self._node_last_gflow_end.get(mid, 0.0))
+                            if gap > 0 and self._node_last_gflow_end.get(mid, 0.0) > 0:
+                                logger.info("Edge 节点 %s 生视频平滑节流冷却 %.1fs，避免连续高频触发风控", mid[-8:], gap)
+                                await asyncio.sleep(gap)
+                            res = await self._call_session(sess, action, payload, timeout_sec=timeout_sec)
+                            self._node_last_gflow_end[mid] = time.monotonic()
+                    finally:
+                        self._node_gflow_inflight[mid] = max(0, self._node_gflow_inflight.get(mid, 1) - 1)
+                else:
+                    res = await self._call_session(sess, action, payload, timeout_sec=timeout_sec)
             except EdgeRPCError as exc:
                 msg = str(exc)
-                errors.append(f"[{sess.machine_id[-8:]}] {msg[:260]}")
+                errors.append(f"[{mid[-8:]}] {msg[:260]}")
                 if self.is_node_specific_error(msg):
-                    self.mark_node_failure(sess.machine_id, action, msg)
+                    cd = 300.0 if "unusual_activity" in msg.lower() or "waf" in msg.lower() else 900.0
+                    self.mark_node_failure(mid, action, msg, cooldown_sec=cd)
                     continue
                 raise EdgeRPCError(" | ".join(errors)) from exc
             err_kind = str(res.get("error_kind") or "")
-            if err_kind in ("auth", "quota"):
+            if err_kind in ("auth", "quota", "waf"):
                 msg = str(res.get("error") or err_kind)
-                errors.append(f"[{sess.machine_id[-8:]}] {msg[:260]}")
-                self.mark_node_failure(sess.machine_id, action, msg)
+                errors.append(f"[{mid[-8:]}] {msg[:260]}")
+                cd = 300.0 if err_kind == "waf" else 900.0
+                self.mark_node_failure(mid, action, msg, cooldown_sec=cd)
                 continue
             self.clear_node_failure(sess.machine_id, action)
             if len(errors) > 0:
@@ -327,6 +354,10 @@ class EdgeRPCHub:
         self._pending_owner.clear()
         self._node_cooldown.clear()
         self._node_last_error.clear()
+        self._node_gflow_locks.clear()
+        self._node_gflow_inflight.clear()
+        self._node_last_gflow_end.clear()
+        self.gflow_min_interval_sec = 0.0
 
 
 edge_rpc_hub = EdgeRPCHub()

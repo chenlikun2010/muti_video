@@ -492,6 +492,8 @@ class EdgeAgentRunner:
             return "auth", f"GFLOW_AUTH_ERROR: 客户 Mac mini Google Flow 未登录或会话已过期，请在本机执行 gflow auth login --browser chrome ({output[:220]})"
         if any(k in low for k in ("insufficient credits", "quota exceeded", "daily quota", "limit reached", "out of credits", "no credits")):
             return "quota", f"GFLOW_QUOTA_ERROR: 客户 Mac mini Google Flow 积分/配额不足 ({output[:220]})"
+        if any(k in low for k in ("wafrejectionerror", "waf-rejection", "public_error_unusual_activity", "unusual_activity")):
+            return "waf", f"GFLOW_WAF_RATE_LIMIT: Google Flow 触发高频/机房 IP 异常活动保护，请间隔冷却或切换住宅代理 IP ({output[:220]})"
         return "api", f"gflow 执行失败: {output[:320]}"
 
     async def _upload_edge_artifact(self, local_path: Path) -> str:
@@ -602,7 +604,7 @@ class EdgeAgentRunner:
 
                     combined = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
                     last_err_kind, last_err_msg = self._classify_gflow_err(combined)
-                    if last_err_kind in ("auth", "quota"):
+                    if last_err_kind in ("auth", "quota", "waf"):
                         return {"error_kind": last_err_kind, "error": last_err_msg}
 
                 raise RuntimeError(last_err_msg or "gflow video 生成未产生有效视频文件")
