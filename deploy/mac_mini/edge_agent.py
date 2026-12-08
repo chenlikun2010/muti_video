@@ -490,7 +490,7 @@ class EdgeAgentRunner:
         low = (output or "").lower()
         if any(k in low for k in ("not authenticated", "auth login", "login required", "session expired", "unauthorized", "sign in")):
             return "auth", f"GFLOW_AUTH_ERROR: 客户 Mac mini Google Flow 未登录或会话已过期，请在本机执行 gflow auth login --browser chrome ({output[:220]})"
-        if any(k in low for k in ("insufficient credits", "quota", "credit", "limit reached", "out of credits")):
+        if any(k in low for k in ("insufficient credits", "quota exceeded", "daily quota", "limit reached", "out of credits", "no credits")):
             return "quota", f"GFLOW_QUOTA_ERROR: 客户 Mac mini Google Flow 积分/配额不足 ({output[:220]})"
         return "api", f"gflow 执行失败: {output[:320]}"
 
