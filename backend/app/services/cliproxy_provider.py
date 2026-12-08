@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import logging
@@ -380,7 +381,7 @@ class CLIProxyImageProvider:
             if self.fallback_model and self.fallback_model not in candidates:
                 candidates.append(self.fallback_model)
 
-        last_err_text = ""
+        all_err_texts: list[str] = []
         now = time.monotonic()
         attempted_any = False
 
@@ -398,33 +399,41 @@ class CLIProxyImageProvider:
                     client, model, prompt, ordered_refs, aspect_ratio
                 )
 
-        for model in candidates:
+        for idx, model in enumerate(candidates):
             # 仅在自动路由（未强制 model_override）时启用短暂冷却跳过，避免 12 镜任务反复白等上游 503/429
             if not (model_override and model_override.strip()):
                 cd_until = _MODEL_COOLDOWN_UNTIL.get(model, 0.0)
                 if cd_until > now:
                     remain = int(cd_until - now)
-                    last_err_text = f"{model}: cooldown({remain}s left)"
+                    all_err_texts.append(f"{model}: cooldown({remain}s left)")
                     logger.info("CLIProxy 模型 %s 处于短暂冷却中（剩余 %ds），快速跳过切换下一通道", model, remain)
                     continue
 
             attempted_any = True
-            try:
-                img_bytes = await _try_one_model(model)
-                _MODEL_COOLDOWN_UNTIL.pop(model, None)
-                logger.info("CLIProxy 图片生成成功: model=%s refs=%d bytes=%d", model, len(ordered_refs), len(img_bytes))
-                return img_bytes, model
-            except Exception as exc:
-                is_openai_img = _is_openai_images_model(model)
-                eff_timeout = int((120.0 if is_openai_img else 90.0) + (15.0 if len(ordered_refs) >= 4 else 0.0))
-                detail = str(exc).strip() or f"{type(exc).__name__} (timeout={eff_timeout}s)"
-                low_d = detail.lower()
-                if any(k in low_d for k in ("429", "503", "cooldown", "no capacity")):
-                    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _TRANSIENT_COOLDOWN_SEC
-                elif any(k in low_d for k in ("timeout", "timed out")):
-                    _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _TIMEOUT_COOLDOWN_SEC
-                last_err_text = f"{model}: {detail}"
-                logger.warning("CLIProxy 模型 %s 生图失败，尝试下一候选模型: %s", model, detail)
+            is_last_candidate = idx == len(candidates) - 1
+            max_attempts = 2 if is_last_candidate else 1
+            for attempt in range(max_attempts):
+                try:
+                    img_bytes = await _try_one_model(model)
+                    _MODEL_COOLDOWN_UNTIL.pop(model, None)
+                    logger.info("CLIProxy 图片生成成功: model=%s refs=%d bytes=%d", model, len(ordered_refs), len(img_bytes))
+                    return img_bytes, model
+                except Exception as exc:
+                    is_openai_img = _is_openai_images_model(model)
+                    eff_timeout = int((120.0 if is_openai_img else 90.0) + (15.0 if len(ordered_refs) >= 4 else 0.0))
+                    detail = str(exc).strip() or f"{type(exc).__name__} (timeout={eff_timeout}s)"
+                    low_d = detail.lower()
+                    is_transient = any(k in low_d for k in ("429", "502", "503", "504", "cooldown", "no capacity"))
+                    if attempt + 1 < max_attempts and is_transient:
+                        logger.warning("CLIProxy 兜底模型 %s 遇瞬时网关波动，等待 5s 后自动重试 1 次: %s", model, detail[:180])
+                        await asyncio.sleep(5.0)
+                        continue
+                    if any(k in low_d for k in ("429", "503", "cooldown", "no capacity")) and not is_last_candidate:
+                        _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _TRANSIENT_COOLDOWN_SEC
+                    elif any(k in low_d for k in ("timeout", "timed out")) and not is_last_candidate:
+                        _MODEL_COOLDOWN_UNTIL[model] = time.monotonic() + _TIMEOUT_COOLDOWN_SEC
+                    all_err_texts.append(f"{model}: {detail}")
+                    logger.warning("CLIProxy 模型 %s 生图失败，尝试下一候选模型: %s", model, detail)
 
         # 若全部候选模型都仅因短暂冷却被跳过（本次未发任何请求），兜底用最快到期模型探活 1 次，避免因历史超时连带饿死
         if not attempted_any and candidates:
@@ -436,9 +445,9 @@ class CLIProxyImageProvider:
                 return img_bytes, probe_model
             except Exception as exc:
                 detail = str(exc).strip() or type(exc).__name__
-                last_err_text = f"{probe_model}: {detail}"
+                all_err_texts.append(f"{probe_model}: {detail}")
 
-        raise CLIProxyAPIError(f"CLIProxy 全部候选生图模型失败 ({', '.join(candidates)}): {last_err_text}")
+        raise CLIProxyAPIError(f"CLIProxy 全部候选生图模型失败 ({', '.join(candidates)}): {' ; '.join(all_err_texts)}")
 
     async def generate_text(
         self,

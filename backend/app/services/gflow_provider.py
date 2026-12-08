@@ -744,9 +744,10 @@ class GFlowProvider:
                 else (getattr(self.settings, "gflow_model", None) or "veo-lite").strip()
             )
             fallback_model = "" if strict_omni_only else ("veo-lite" if primary_model != "veo-lite" else "veo-fast")
-            edge_timeout = max(360.0, float(self.settings.gflow_timeout_sec or 300) + 90.0)
+            # 允许多任务在客户单台 Mac mini 的 _gflow_lock 上串行排队（单镜自身执行超时仍由 payload.timeout_sec 严格约束）
+            edge_timeout = max(1200.0, float(self.settings.gflow_timeout_sec or 300) * 3.0)
             try:
-                res = await edge_rpc_hub.call_edge(
+                res = await edge_rpc_hub.call_edge_failover(
                     "gflow_generate_video",
                     {
                         "prompt": primary_prompt,
@@ -1071,9 +1072,9 @@ class GFlowProvider:
             for rp in ordered_refs:
                 rb, _ = _prepare_ref_image_bytes(rp)
                 refs_b64.append(base64.b64encode(rb).decode("ascii"))
-            edge_timeout = max(180.0, float(self.settings.gflow_timeout_sec or 300) + 30.0)
+            edge_timeout = max(900.0, float(self.settings.gflow_timeout_sec or 300) * 2.5)
             try:
-                res = await edge_rpc_hub.call_edge(
+                res = await edge_rpc_hub.call_edge_failover(
                     "gflow_generate_image",
                     {
                         "prompt": clean_prompt,

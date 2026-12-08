@@ -39,6 +39,17 @@ logger = logging.getLogger("edge_agent")
 
 _IOPLATFORM_UUID_RE = re.compile(r'"IOPlatformUUID"\s*=\s*"([^"]+)"')
 _IOPLATFORM_SERIAL_RE = re.compile(r'"IOPlatformSerialNumber"\s*=\s*"([^"]+)"')
+_FLOW_PROJECT_URL_RE = re.compile(r"flow\.google(?:labs)?\.com/(?:fx/[a-z\-]+/tools/flow/)?project/([0-9a-fA-F\-]{36})")
+
+
+def _is_ui_drift_output(output: str) -> bool:
+    low = (output or "").lower()
+    return "ui-selector-drift" in low or "uiselectordrifterror" in low or "selector drift" in low
+
+
+def _extract_flow_project_id(output: str) -> str:
+    m = _FLOW_PROJECT_URL_RE.search(output or "")
+    return m.group(1) if m else ""
 
 
 def _cmd_out(cmd: list[str]) -> str:
@@ -350,6 +361,107 @@ class EdgeAgentRunner:
                 return str(Path(c))
         return ""
 
+    def _project_cache_file(self) -> Path:
+        return self.vault_dir / ".gflow_project_id"
+
+    def _resolve_project_id(self, gflow_bin: str) -> str:
+        """优先使用 gflow 本地记录的项目；否则复用上次自愈缓存的 Flow 项目（规避新建项目时标题输入框 UI 漂移）。"""
+        pids = self._list_gflow_project_ids(gflow_bin)
+        if pids:
+            return pids[0]
+        try:
+            cached = self._project_cache_file().read_text(encoding="utf-8").strip()
+            if re.fullmatch(r"[0-9a-fA-F\-]{36}", cached):
+                return cached
+        except Exception:
+            pass
+        return ""
+
+    def _remember_project_id(self, pid: str) -> None:
+        try:
+            self.vault_dir.mkdir(parents=True, exist_ok=True)
+            self._project_cache_file().write_text(pid, encoding="utf-8")
+        except Exception as exc:
+            logger.warning("缓存 Flow 项目 ID 失败: %s", exc)
+
+    def _forget_project_id(self) -> None:
+        try:
+            self._project_cache_file().unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _build_gflow_env() -> dict[str, str]:
+        """为 gflow 子进程构建环境：在 macOS 上若未显式配置 GFLOW_CLI_BROWSER_PROXY，自动同步系统 HTTP/SOCKS 代理。"""
+        env = dict(os.environ)
+        if not env.get("GFLOW_CLI_BROWSER_PROXY") and platform.system() == "Darwin":
+            proxy_txt = _cmd_out(["/usr/sbin/scutil", "--proxy"])
+            if proxy_txt:
+                m_http_en = re.search(r"\bHTTPEnable\s*:\s*1\b", proxy_txt)
+                m_http_host = re.search(r"\bHTTPProxy\s*:\s*(\S+)", proxy_txt)
+                m_http_port = re.search(r"\bHTTPPort\s*:\s*(\d+)", proxy_txt)
+                if m_http_en and m_http_host and m_http_port:
+                    purl = f"http://{m_http_host.group(1)}:{m_http_port.group(1)}"
+                    env["GFLOW_CLI_BROWSER_PROXY"] = purl
+                    env.setdefault("HTTP_PROXY", purl)
+                    env.setdefault("HTTPS_PROXY", purl)
+                else:
+                    m_socks_en = re.search(r"\bSOCKSEnable\s*:\s*1\b", proxy_txt)
+                    m_socks_host = re.search(r"\bSOCKSProxy\s*:\s*(\S+)", proxy_txt)
+                    m_socks_port = re.search(r"\bSOCKSPort\s*:\s*(\d+)", proxy_txt)
+                    if m_socks_en and m_socks_host and m_socks_port:
+                        env["GFLOW_CLI_BROWSER_PROXY"] = f"socks5://{m_socks_host.group(1)}:{m_socks_port.group(1)}"
+        return env
+
+    def _run_gflow_cmd_with_drift_recovery(
+        self,
+        base_cmd: list[str],
+        prompt: str,
+        pid_choice: str,
+        timeout_sec: int,
+    ) -> subprocess.CompletedProcess:
+        """
+        执行 gflow 命令，并自动修复 Flow 迁移域名后「新建项目标题输入框不可见」的 UiSelectorDriftError：
+        gflow 实际已创建好项目，仅重命名步骤失败 -> 从报错中提取项目 ID，缓存并用 --project 复用重试一次。
+        若缓存项目本身已失效（带 --project 仍报错），则清除缓存后不带 --project 重新执行。
+        """
+        gflow_env = self._build_gflow_env()
+
+        def _run(pid: str) -> subprocess.CompletedProcess:
+            cmd = list(base_cmd)
+            if pid:
+                cmd.extend(["--project", pid])
+            cmd.append(prompt)
+            return subprocess.run(cmd, env=gflow_env, capture_output=True, text=True, timeout=timeout_sec)
+
+        res = _run(pid_choice)
+        if res.returncode == 0:
+            return res
+        combined = (res.stderr or "") + "\n" + (res.stdout or "")
+        if not _is_ui_drift_output(combined):
+            return res
+        new_pid = _extract_flow_project_id(combined)
+        if new_pid and new_pid != pid_choice:
+            logger.warning("gflow 新建项目触发 UI 漂移，已自动复用刚创建的 Flow 项目 %s 重试", new_pid)
+            self._remember_project_id(new_pid)
+            res2 = _run(new_pid)
+            if res2.returncode != 0:
+                self._forget_project_id()
+            return res2
+        if pid_choice:
+            logger.warning("复用 Flow 项目 %s 仍触发 UI 漂移，清除缓存后重新执行", pid_choice)
+            self._forget_project_id()
+            res3 = _run("")
+            if res3.returncode == 0:
+                return res3
+            c3 = (res3.stderr or "") + "\n" + (res3.stdout or "")
+            pid3 = _extract_flow_project_id(c3)
+            if _is_ui_drift_output(c3) and pid3:
+                self._remember_project_id(pid3)
+                return _run(pid3)
+            return res3
+        return res
+
     def _list_gflow_project_ids(self, gflow_bin: str) -> list[str]:
         pids: list[str] = []
         try:
@@ -415,8 +527,7 @@ class EdgeAgentRunner:
         timeout_sec = max(60, int(payload.get("timeout_sec") or 300))
 
         async with self._gflow_lock:
-            pids = await asyncio.to_thread(self._list_gflow_project_ids, gflow_bin)
-            pid_choice = pids[0] if pids else ""
+            pid_choice = await asyncio.to_thread(self._resolve_project_id, gflow_bin)
             with tempfile.TemporaryDirectory(prefix="edge_gflow_vid_") as tmp_dir:
                 tmp = Path(tmp_dir)
                 ff_path = tmp / "first_frame.jpg"
@@ -453,17 +564,15 @@ class EdgeAgentRunner:
                     ]
                     if use_end and lf_path is not None:
                         cmd.extend(["--end-frame", str(lf_path)])
-                    if pid_choice:
-                        cmd.extend(["--project", pid_choice])
-                    cmd.append(p_txt)
 
                     res = await asyncio.to_thread(
-                        subprocess.run,
+                        self._run_gflow_cmd_with_drift_recovery,
                         cmd,
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout_sec,
+                        p_txt,
+                        pid_choice,
+                        timeout_sec,
                     )
+                    pid_choice = await asyncio.to_thread(self._resolve_project_id, gflow_bin)
                     if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 0:
                         # 同步归档到客户本地保险箱目录
                         cid = int(self.client_id or 0)
@@ -511,8 +620,7 @@ class EdgeAgentRunner:
         timeout_sec = max(60, int(payload.get("timeout_sec") or 300))
 
         async with self._gflow_lock:
-            pids = await asyncio.to_thread(self._list_gflow_project_ids, gflow_bin)
-            pid_choice = pids[0] if pids else ""
+            pid_choice = await asyncio.to_thread(self._resolve_project_id, gflow_bin)
             with tempfile.TemporaryDirectory(prefix="edge_gflow_img_") as tmp_dir:
                 tmp = Path(tmp_dir)
                 ref_paths: list[Path] = []
@@ -536,18 +644,15 @@ class EdgeAgentRunner:
                     str(out_img),
                     "--json",
                 ]
-                if pid_choice:
-                    cmd.extend(["--project", pid_choice])
                 for rp in ref_paths:
                     cmd.extend(["--ref", str(rp)])
-                cmd.append(prompt)
 
                 res = await asyncio.to_thread(
-                    subprocess.run,
+                    self._run_gflow_cmd_with_drift_recovery,
                     cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_sec,
+                    prompt,
+                    pid_choice,
+                    timeout_sec,
                 )
                 if res.returncode == 0 and out_img.exists() and out_img.stat().st_size > 0:
                     cid = int(self.client_id or 0)

@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,6 +55,10 @@ class EdgeRPCHub:
         self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
         # req_id -> machine_id（断连时快速 fail 对应在途请求）
         self._pending_owner: dict[str, str] = {}
+        # (machine_id, action) -> monotonic 冷却到期时间（节点本机 gflow 未登录 / UI 漂移 / 超时等节点级故障时临时避让）
+        self._node_cooldown: dict[tuple[str, str], float] = {}
+        # (machine_id, action) -> 最近一次节点级故障摘要（便于管理端观测）
+        self._node_last_error: dict[tuple[str, str], str] = {}
 
     def register(
         self,
@@ -123,6 +128,113 @@ class EdgeRPCHub:
             return max(all_sessions, key=lambda s: s.last_pong_at)
         return None
 
+    def _eligible_sessions(
+        self,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+    ) -> list[ConnectedEdgeSession]:
+        eff_cid = client_id if client_id is not None else EDGE_TARGET_CLIENT_ID.get()
+        eff_role = caller_role if caller_role is not None else EDGE_CALLER_ROLE.get()
+        if eff_cid is not None:
+            return list((self._sessions.get(int(eff_cid)) or {}).values())
+        if eff_role in ("admin", "worker", None):
+            return [s for bucket in self._sessions.values() for s in bucket.values()]
+        return []
+
+    def ordered_candidates(
+        self,
+        action: str,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+    ) -> list[ConnectedEdgeSession]:
+        """按「未处于故障冷却 → 最近活跃」排序的候选节点列表（仍严格遵守多租户隔离）。"""
+        now = time.monotonic()
+        sessions = self._eligible_sessions(client_id=client_id, caller_role=caller_role)
+
+        def _key(s: ConnectedEdgeSession) -> tuple[int, float]:
+            cooled = self._node_cooldown.get((s.machine_id, action), 0.0) > now
+            return (1 if cooled else 0, -s.last_pong_at.timestamp())
+
+        return sorted(sessions, key=_key)
+
+    def mark_node_failure(self, machine_id: str, action: str, reason: str, cooldown_sec: float = 900.0) -> None:
+        self._node_cooldown[(machine_id, action)] = time.monotonic() + max(30.0, cooldown_sec)
+        self._node_last_error[(machine_id, action)] = reason[:300]
+        logger.warning("Edge 节点 %s 执行 %s 发生节点级故障，冷却 %ds 内优先避让: %s", machine_id, action, int(cooldown_sec), reason[:200])
+
+    def clear_node_failure(self, machine_id: str, action: str) -> None:
+        self._node_cooldown.pop((machine_id, action), None)
+        self._node_last_error.pop((machine_id, action), None)
+
+    @staticmethod
+    def is_node_specific_error(msg: str) -> bool:
+        """判断是否为「换一台 Mac mini 就可能成功」的节点级故障（登录/配置/UI 漂移/连接/超时/积分）。"""
+        low = (msg or "").lower()
+        keys = (
+            "gflow_auth_error", "auth login", "no profile", "no-profile", "not authenticated",
+            "session expired", "securityerror", "preread_flow_cookies", "uiselectordrift",
+            "ui-selector-drift", "selector drift", "未安装 gflow", "连接已断开", "超时",
+            "timeout", "gflow_quota_error", "insufficient credits", "out of credits", "积分",
+            "登录",
+        )
+        return any(k in low for k in keys)
+
+    async def call_edge_failover(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+        timeout_sec: float = 150.0,
+        max_nodes: int = 3,
+    ) -> dict[str, Any]:
+        """
+        多节点自动故障转移调用（用于 Google Flow 生图/生视频）：
+        - 优先选择未处于故障冷却期的最近活跃节点；
+        - 若节点返回未登录 / No Profile / UI 漂移 / 连接断开 / 超时 / 积分不足等节点级故障，
+          标记冷却并自动切换到同租户（或未归属任务可用）的下一台在线 Mac mini 重试。
+        """
+        candidates = self.ordered_candidates(action, client_id=client_id, caller_role=caller_role)
+        if not candidates:
+            raise EdgeRPCError("当前客户无在线 Mac mini 轻节点（请确认客户 Mac mini 客户端已启动并连上云端）")
+
+        errors: list[str] = []
+        for sess in candidates[: max(1, max_nodes)]:
+            try:
+                res = await self._call_session(sess, action, payload, timeout_sec=timeout_sec)
+            except EdgeRPCError as exc:
+                msg = str(exc)
+                errors.append(f"[{sess.machine_id[-8:]}] {msg[:260]}")
+                if self.is_node_specific_error(msg):
+                    self.mark_node_failure(sess.machine_id, action, msg)
+                    continue
+                raise EdgeRPCError(" | ".join(errors)) from exc
+            err_kind = str(res.get("error_kind") or "")
+            if err_kind in ("auth", "quota"):
+                msg = str(res.get("error") or err_kind)
+                errors.append(f"[{sess.machine_id[-8:]}] {msg[:260]}")
+                self.mark_node_failure(sess.machine_id, action, msg)
+                continue
+            self.clear_node_failure(sess.machine_id, action)
+            if len(errors) > 0:
+                logger.info("Edge %s 已自动故障转移至节点 %s 执行成功", action, sess.machine_id)
+            return res
+        raise EdgeRPCError("所有在线 Mac mini 节点均执行失败 -> " + " | ".join(errors))
+
+    def node_health_summary(self) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        return [
+            {
+                "machine_id": mid,
+                "action": act,
+                "cooldown_left_sec": int(until - now),
+                "last_error": self._node_last_error.get((mid, act), ""),
+            }
+            for (mid, act), until in self._node_cooldown.items()
+            if until > now
+        ]
+
     def has_online_session(self, client_id: int | None = None, caller_role: str | None = None) -> bool:
         return self.resolve_session(client_id=client_id, caller_role=caller_role) is not None
 
@@ -171,7 +283,16 @@ class EdgeRPCHub:
         session = self.resolve_session(client_id=client_id, caller_role=caller_role)
         if session is None:
             raise EdgeRPCError("当前客户无在线 Mac mini 轻节点（请确认客户 Mac mini 客户端已启动并连上云端）")
+        return await self._call_session(session, action, payload, timeout_sec=timeout_sec)
 
+    async def _call_session(
+        self,
+        session: ConnectedEdgeSession,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        timeout_sec: float = 150.0,
+    ) -> dict[str, Any]:
         req_id = f"rpc-{uuid.uuid4().hex[:16]}"
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[dict[str, Any]] = loop.create_future()
@@ -204,6 +325,8 @@ class EdgeRPCHub:
                 fut.cancel()
         self._pending.clear()
         self._pending_owner.clear()
+        self._node_cooldown.clear()
+        self._node_last_error.clear()
 
 
 edge_rpc_hub = EdgeRPCHub()
