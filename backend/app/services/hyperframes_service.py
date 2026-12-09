@@ -746,6 +746,8 @@ async def assemble_slideshow_with_hyperframes(
         voice_name = str(voice_config.get("voice_name") or "")
         voice_rate = str(voice_config.get("rate") or "+5%")
 
+        from app.services.shot_sync_engine import detect_native_speech_window, probe_stream_duration
+
         for idx, sl in enumerate(valid_slides):
             line = narrations[idx]
             vid_raw = sl.get("video_path")
@@ -759,34 +761,52 @@ async def assemble_slideshow_with_hyperframes(
             if want_native_slide:
                 native_wav = tts_dir / f"native_{idx + 1:02d}.wav"
                 clip_p = Path(vid_raw)
-                r_ext = await asyncio.to_thread(
-                    subprocess.run,
-                    [
-                        "ffmpeg",
-                        "-v",
-                        "error",
-                        "-y",
-                        "-i",
-                        str(clip_p),
-                        "-vn",
-                        "-ar",
-                        "44100",
-                        "-ac",
-                        "2",
-                        "-c:a",
-                        "pcm_s16le",
-                        str(native_wav),
-                    ],
-                    capture_output=True,
-                    text=True,
+                native_info = await asyncio.to_thread(detect_native_speech_window, clip_p)
+                has_valid_voice = bool(
+                    native_info.get("has_native_audio")
+                    and (native_info.get("speech_detected") or float(native_info.get("peak_rms") or 0.0) > 0.005)
                 )
-                if r_ext.returncode == 0 and native_wav.exists() and native_wav.stat().st_size > 4096:
-                    clip_dur = probe_media_duration(clip_p) or probe_media_duration(native_wav)
-                    if clip_dur and clip_dur >= 2.0:
-                        valid_slides[idx]["duration_sec"] = round(min(max(3.0, clip_dur), 10.0), 2)
-                    tts_segments_info.append((idx, native_wav, True))
-                    extracted_native = True
-                    logger.info("镜头 %d 保留 Veo 原生人声轨（0ms 对口型，dur=%.2fs）", idx + 1, float(valid_slides[idx]["duration_sec"]))
+                if has_valid_voice:
+                    r_ext = await asyncio.to_thread(
+                        subprocess.run,
+                        [
+                            "ffmpeg",
+                            "-v",
+                            "error",
+                            "-y",
+                            "-i",
+                            str(clip_p),
+                            "-vn",
+                            "-af",
+                            "aresample=async=1:first_pts=0",
+                            "-ar",
+                            "44100",
+                            "-ac",
+                            "2",
+                            "-c:a",
+                            "pcm_s16le",
+                            str(native_wav),
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if r_ext.returncode == 0 and native_wav.exists() and native_wav.stat().st_size > 4096:
+                        clip_dur = (
+                            await asyncio.to_thread(probe_stream_duration, clip_p, "v:0")
+                            or probe_media_duration(clip_p)
+                            or probe_media_duration(native_wav)
+                        )
+                        if clip_dur and clip_dur >= 2.0:
+                            valid_slides[idx]["duration_sec"] = round(min(max(3.0, clip_dur), 10.0), 3)
+                        tts_segments_info.append((idx, native_wav, True))
+                        extracted_native = True
+                        logger.info(
+                            "镜头 %d 保留原生人声轨（0ms 对口型，dur=%.3fs）",
+                            idx + 1,
+                            float(valid_slides[idx]["duration_sec"]),
+                        )
+                else:
+                    logger.warning("镜头 %d 原视频音轨未检测到有效人声，自动回退 TTS 配音", idx + 1)
 
             if not extracted_native and enable_tts and line:
                 seg_path = tts_dir / f"line_{idx + 1:02d}.mp3"
@@ -826,7 +846,7 @@ async def assemble_slideshow_with_hyperframes(
             cur_t = 0.0
             for idx_s, sl in enumerate(valid_slides):
                 st_t = 0.0 if idx_s == 0 else max(0.0, cur_t - trans_overlap)
-                card_starts.append(st_t)
+                card_starts.append(round(st_t, 3))
                 cur_t = st_t + max(2.0, float(sl.get("duration_sec") or 3.0))
 
             tts_master_path = tmp_dir / "tts_master.wav"
@@ -847,13 +867,14 @@ async def assemble_slideshow_with_hyperframes(
             for inp_i, (slide_idx, seg_p, is_native) in enumerate(tts_segments_info, start=1):
                 cmd_tts.extend(["-i", str(seg_p)])
                 if is_native:
-                    # Veo 原生人声严格 0ms 对齐 <video data-start> 起点并裁剪至镜头时长，实现精准对口型
+                    # 原生人声严格 0ms 对齐 <video data-start> 起点并裁剪至镜头时长；
+                    # 避开单遍动态 loudnorm 的 lookahead 相位漂移，改用零延迟重采样与限幅保证精准对口型
                     delay_ms = max(0, int(round(card_starts[slide_idx] * 1000)))
-                    sl_dur = max(2.0, float(valid_slides[slide_idx].get("duration_sec") or 4.0))
+                    sl_dur = round(max(2.0, float(valid_slides[slide_idx].get("duration_sec") or 4.0)), 3)
                     fc_tts.append(
                         f"[{inp_i}:a]atrim=0:{sl_dur:.3f},asetpts=PTS-STARTPTS,"
                         f"aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                        f"loudnorm=I=-18:TP=-1.5:LRA=9,adelay={delay_ms}|{delay_ms}[t{inp_i}]"
+                        f"alimiter=limit=0.95,adelay={delay_ms}|{delay_ms}[t{inp_i}]"
                     )
                 else:
                     delay_ms = max(120, int(round((card_starts[slide_idx] + 0.18) * 1000)))

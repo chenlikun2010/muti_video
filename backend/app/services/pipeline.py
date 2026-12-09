@@ -892,6 +892,15 @@ async def run_post_process_stage(db: AsyncSession, task: VideoTask) -> None:
     ):
         requested_engine = str(vc.get("compose_engine") or "hyperframes").lower()
         used_hyperframes = False
+        audio_mode_post = str(vc.get("audio_sync_mode") or "native_audio").strip().lower()
+        native_audio_flags = [
+            bool(
+                audio_mode_post == "native_audio"
+                and s.render_mode == "ai_video"
+                and bool(s.use_native_omni_dialogue)
+            )
+            for s in shots
+        ]
         if requested_engine == "hyperframes":
             from app.services.hyperframes_service import (
                 assemble_slideshow_with_hyperframes,
@@ -899,7 +908,6 @@ async def run_post_process_stage(db: AsyncSession, task: VideoTask) -> None:
             )
 
             if is_hyperframes_available():
-                audio_mode_post = str(vc.get("audio_sync_mode") or "native_audio").strip().lower()
                 slides_payload = [
                     {
                         "image_path": storage.resolve_local_path(s.first_frame_path),
@@ -954,6 +962,7 @@ async def run_post_process_stage(db: AsyncSession, task: VideoTask) -> None:
                 voice_config=vc,
                 bgm_path=bgm_path,
                 sfx_by_tag=sfx_by_tag,
+                native_audio_flags=native_audio_flags,
             )
     else:
         duration = await assemble_final_video(

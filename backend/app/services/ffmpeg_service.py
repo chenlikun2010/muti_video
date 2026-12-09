@@ -808,13 +808,15 @@ async def assemble_slideshow_video(
     voice_config: dict,
     bgm_path: Path | None = None,
     sfx_by_tag: dict[str, Path] | None = None,
+    native_audio_flags: list[bool] | None = None,
 ) -> float:
     """
-    【图文轮播视频专用引擎 · 零视频模型成本】
-    将图生图生成的多张高清产品介绍卡片（Ken Burns 柔缓运镜）用 FFmpeg `xfade` 柔和转场无缝衔接，
-    叠加舒缓背景音乐（无配音时满响度 -16 LUFS 温润聆听；开启可选旁白时自动 -20 dB 人声闪避）+ 轻柔翻页 SFX + 安全区卖点花字。
+    【图文轮播与单品女主播混合总装引擎】
+    将图生图生成的多张高清产品介绍卡片（Ken Burns 柔缓运镜）或 AI 动态口播主镜用 FFmpeg `xfade` 柔和转场无缝衔接，
+    对启用原生人声的 AI 口播镜头严格无损提取原视频音轨（0ms 精准对口型，绝不用 TTS 覆盖），
+    对静态 B-Roll 镜头按需合成统一旁白，叠加舒缓背景音乐 + 轻柔翻页 SFX。
     """
-    from app.services.shot_sync_engine import probe_stream_duration
+    from app.services.shot_sync_engine import detect_native_speech_window, probe_stream_duration
 
     if not clip_paths:
         raise ValueError("缺少可合成的图文卡片片段")
@@ -825,6 +827,7 @@ async def assemble_slideshow_video(
 
     vc = voice_config or {}
     enable_tts = bool(vc.get("enable_tts", False))
+    audio_sync_mode = str(vc.get("audio_sync_mode") or "native_audio").strip().lower()
     transition_style = str(vc.get("transition_style") or "fade").lower()
     if transition_style not in ("fade", "slideleft", "dissolve", "cut"):
         transition_style = "fade"
@@ -835,7 +838,7 @@ async def assemble_slideshow_video(
     voice_rate = str(vc.get("rate") or "+0%")
     req_tts_engine = str(vc.get("tts_engine") or "auto").lower()
 
-    # 1) 逐卡规范化（纯视频流 25fps + 可选单卡轻柔旁白 PCM）
+    # 1) 逐卡规范化（纯视频流 25fps + 原生人声 0ms 提取 / 可选单卡轻柔旁白 PCM）
     vid_clips: list[Path] = []
     vid_durs: list[float] = []
     voice_wavs: list[Path] = []
@@ -849,10 +852,25 @@ async def assemble_slideshow_video(
         if raw_v <= 0:
             raw_v = 3.0
 
+        want_native = bool(
+            native_audio_flags is not None
+            and idx < len(native_audio_flags)
+            and native_audio_flags[idx]
+            and audio_sync_mode == "native_audio"
+        )
+        use_native_audio = False
+        if want_native:
+            native_info = await asyncio.to_thread(detect_native_speech_window, src)
+            if native_info.get("has_native_audio") and (
+                native_info.get("speech_detected") or float(native_info.get("peak_rms") or 0.0) > 0.005
+            ):
+                use_native_audio = True
+                has_any_voice = True
+
         seg_tts = work_dir / f"slide_tts_{idx:02d}.mp3"
         got_tts = False
         target_dur = raw_v
-        if enable_tts and text:
+        if (not use_native_audio) and enable_tts and text:
             got_tts = await _synthesize_ecom_line_audio(
                 text, seg_tts, voice_name, voice_rate, req_tts_engine, language=language
             )
@@ -861,7 +879,7 @@ async def assemble_slideshow_video(
                 target_dur = max(raw_v, tts_d + 0.55)
                 has_any_voice = True
 
-        pad_t = max(0.0, target_dur - raw_v)
+        pad_t = 0.0 if use_native_audio else max(0.0, target_dur - raw_v)
         vf = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,fps=25"
         if pad_t > 0.04:
             vf += f",tpad=stop_mode=clone:stop_duration={pad_t + 0.08:.3f}"
@@ -886,7 +904,27 @@ async def assemble_slideshow_video(
         vid_durs.append(exact_d)
 
         a_out = work_dir / f"saud_{idx:02d}.wav"
-        if got_tts and seg_tts.exists():
+        if use_native_audio:
+            # 严格 0ms 保留原视频原生人声（aresample=async=1:first_pts=0 对齐容器时间轴，不加延迟、不用 TTS 覆盖）
+            res_na = await asyncio.to_thread(
+                subprocess.run,
+                [
+                    "ffmpeg", "-v", "error", "-y", "-i", str(src),
+                    "-vn",
+                    "-af", (
+                        f"aresample=async=1:first_pts=0,aresample=44100,"
+                        f"aformat=sample_fmts=s16:channel_layouts=stereo,"
+                        f"alimiter=limit=0.95,apad,atrim=0:{exact_d:.6f}"
+                    ),
+                    "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                    str(a_out),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if res_na.returncode != 0 or not a_out.exists() or a_out.stat().st_size <= 4096:
+                use_native_audio = False
+        if (not use_native_audio) and got_tts and seg_tts.exists():
             await asyncio.to_thread(
                 subprocess.run,
                 [
@@ -898,7 +936,7 @@ async def assemble_slideshow_video(
                 capture_output=True,
                 text=True,
             )
-        else:
+        elif not use_native_audio:
             await asyncio.to_thread(
                 subprocess.run,
                 [

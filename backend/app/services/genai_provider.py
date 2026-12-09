@@ -628,6 +628,10 @@ class GenAIProvider:
             lead_p = float(dialogue_context.get("lead_pause_sec") or 0.35)
             aud_d = float(dialogue_context.get("audio_duration_sec") or max(2.0, clamped_sec - 1.0))
             tail_p = float(dialogue_context.get("tail_pause_sec") or 0.5)
+            from app.services.language_catalog import get_language_spec
+
+            dlg_lang_spec = get_language_spec(str(dialogue_context.get("language") or "zh-CN"))
+            dlg_lang_name = "Mandarin Chinese" if dlg_lang_spec.code == "zh-CN" else dlg_lang_spec.english_name
             voice_clause = f" Voice timbre: {voice_desc}." if voice_desc else ""
             if shot_framing == "product_macro_voiceover":
                 video_prompt = (
@@ -638,7 +642,7 @@ class GenAIProvider:
                     f"Smooth continuous hand demonstration: {action_desc or clean_motion}. Camera motion: {clean_motion}. "
                     f"OFF-SCREEN STUDIO VOICEOVER ONLY (画外音，画面中不要出现说话人脸): "
                     f"[{0.0:.1f}-{lead_p:.2f}s] brief natural beat, "
-                    f"[{lead_p:.2f}-{lead_p + aud_d:.2f}s] ({aud_d:.2f}s) clear off-screen {spk} speaks the Mandarin voiceover「{line_txt}」with {emo} tone,{voice_clause} "
+                    f"[{lead_p:.2f}-{lead_p + aud_d:.2f}s] ({aud_d:.2f}s) clear off-screen {spk} speaks the {dlg_lang_name} voiceover「{line_txt}」with {emo} tone,{voice_clause} "
                     f"[{lead_p + aud_d:.2f}-{lead_p + aud_d + tail_p:.2f}s] calm silent visual finish. "
                     f"CRITICAL PACING: Finish speaking the entire off-screen line cleanly before the final {tail_p:.2f}s so the last word is NEVER cut off. "
                     f"Ambient sound: {clean_sfx}."
@@ -656,7 +660,7 @@ class GenAIProvider:
                 elif dialogue_context.get("is_lip_sync"):
                     framing_clause = (
                         "CRITICAL LIP-SYNC REQUIREMENT: Keep the speaker's face and mouth clearly visible in frame; "
-                        "articulate every Mandarin syllable naturally and precisely in sync with the speaking window. "
+                        f"articulate every {dlg_lang_name} syllable naturally and precisely in sync with the speaking window. "
                     )
                 else:
                     framing_clause = ""
@@ -665,7 +669,7 @@ class GenAIProvider:
                     f"{framing_clause}"
                     f"Action: {action_desc or clean_motion}. Camera motion: {clean_motion}. "
                     f"Speaking timing: [{0.0:.1f}-{lead_p:.2f}s] brief natural beat, "
-                    f"[{lead_p:.2f}-{lead_p + aud_d:.2f}s] ({aud_d:.2f}s) {spk} delivers the Mandarin line「{line_txt}」with {emo} expression "
+                    f"[{lead_p:.2f}-{lead_p + aud_d:.2f}s] ({aud_d:.2f}s) {spk} delivers the {dlg_lang_name} line「{line_txt}」with {emo} expression "
                     f"and matching natural mouth movement,{voice_clause} "
                     f"[{lead_p + aud_d:.2f}-{lead_p + aud_d + tail_p:.2f}s] calm silent reaction pause. "
                     f"CRITICAL PACING: Finish speaking the entire line cleanly before the final {tail_p:.2f}s so the last word is NEVER cut off. "

@@ -426,11 +426,13 @@ def _build_ultra_safe_silent_prompt(
     if has_end_frame:
         return (
             "Smooth gentle natural camera push-in smoothly connecting the opening frame to the ending frame, "
-            "warm relaxed smile, subtle posture motion holding the exact product steady in natural daylight. "
+            "closed-mouth warm relaxed smile with strictly NO talking and NO lip movement, "
+            "subtle posture motion holding the exact product steady in natural daylight. "
             "Quiet natural daylight stillness, pure visual cinematography."
         )
     return (
-        "Smooth gentle natural camera push-in from the opening frame, warm relaxed smile, "
+        "Smooth gentle natural camera push-in from the opening frame, closed-mouth warm relaxed smile "
+        "with strictly NO talking and NO lip movement, "
         "subtle calm head nod holding the exact product steady in soft natural daylight. "
         "Quiet natural daylight stillness, pure visual cinematography."
     )
@@ -748,11 +750,20 @@ class GFlowProvider:
             edge_timeout = max(1200.0, float(self.settings.gflow_timeout_sec or 300) * 3.0)
             b64_ff = base64.b64encode(ff_bytes).decode("ascii")
             # 云端逐次受控尝试，遇到 WAF / 限流 / 未登录 / 配额错误立即止损，绝不在边端 1 秒内连发 3 次触发风控加剧
+            # 注意：若降级到无原生人声的 fallback_model（att_native=False），必须切换为闭嘴静音提示词，
+            # 严禁把包含台词/lip-sync 的 prompt 传给无声模型（否则画面乱张嘴 + 后期 TTS 会导致口型与声音严重错位）！
+            edge_silent_prompt = _build_ultra_safe_silent_prompt(
+                False,
+                visual_prompt=prompt,
+                is_drama=drama_mode,
+                emotion_tag=emotion_tag,
+                is_product_only=is_product_only,
+            )
             cloud_attempts: list[tuple[str, str, str, bool]] = [(primary_prompt, primary_model, lf_b64, want_native)]
             if pg_safe_native_prompt and pg_safe_native_prompt != primary_prompt:
                 cloud_attempts.append((pg_safe_native_prompt, primary_model, "", want_native))
             if fallback_model and fallback_model != primary_model:
-                cloud_attempts.append((pg_safe_native_prompt or primary_prompt, fallback_model, "", False))
+                cloud_attempts.append((edge_silent_prompt, fallback_model, "", False))
 
             res: dict[str, Any] = {}
             last_edge_exc: EdgeRPCError | None = None

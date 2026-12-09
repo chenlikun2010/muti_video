@@ -1715,11 +1715,17 @@ async def handle_a2a_message_send(
         )
         bgm_mode = str(data.get("bgm_mode") or ("specific_track" if default_bgm_id else "mood_auto"))
         bgm_track_id = data.get("bgm_track_id") or (default_bgm_id if bgm_mode == "specific_track" else None)
-        default_voice = (
-            preset["default_minimax_voice"]
-            if tts_engine == "minimax_tts"
-            else (preset["default_gemini_voice"] if tts_engine == "gemini_tts" else preset["default_edge_voice"])
-        )
+        from app.services.language_catalog import default_edge_voice_for_language, get_language_spec
+
+        _lang_spec = get_language_spec(language, platform=platform)
+        if _lang_spec.code != "zh-CN" and tts_engine == "edge_tts":
+            default_voice = default_edge_voice_for_language(language, platform=platform)
+        else:
+            default_voice = (
+                preset["default_minimax_voice"]
+                if tts_engine == "minimax_tts"
+                else (preset["default_gemini_voice"] if tts_engine == "gemini_tts" else preset["default_edge_voice"])
+            )
         task = VideoTask(
             product_id=product.id,
             template_id=tpl.id if tpl else None,
