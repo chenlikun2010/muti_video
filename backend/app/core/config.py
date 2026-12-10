@@ -44,15 +44,15 @@ class Settings(BaseSettings):
     minimax_speech_model: str = "speech-2.6-hd"
     minimax_music_model: str = "music-2.5"
 
-    # CLIProxy 本地代理优先剧本分镜 & 文生图 / 图生图引擎（支持 gemini-3.1-flash-image 与 gpt-image-2）
+    # CLIProxy 本地代理优先剧本分镜 & 文生图 / 图生图引擎（默认走 Gemini 文本与生图模型）
     prefer_cliproxy_script: bool = True
-    cliproxy_script_model: str = "gemini-3.5-flash-lite"
-    cliproxy_fallback_script_model: str = "gemini-3.8-flash-high"
+    cliproxy_script_model: str = "gemini-4-neon-medium"
+    cliproxy_fallback_script_model: str = "gemini-3.5-flash-lite"
     prefer_cliproxy_image: bool = True
     cliproxy_api_base: str = ""
     cliproxy_api_key: str = ""
     cliproxy_image_model: str = "gemini-3.1-flash-image"
-    cliproxy_fallback_image_model: str = "gpt-image-2"
+    cliproxy_fallback_image_model: str = "gemini-nano-banana-3"
 
     # Google Flow CLI (gflow-cli) 免费积分视频生成配置（本地 Chrome 会话，严格串行防风控）
     gflow_bin_path: str = ""
