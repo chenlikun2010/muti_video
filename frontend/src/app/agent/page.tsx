@@ -56,19 +56,19 @@ const STORY_STARTERS = [
     title: "产品实拍图 / 公司品牌宣传片 · ≤40秒 真人实拍 TVC 广告",
     tag: "manju-laoli-skill",
     prompt:
-      "请结合我上传的产品图片与公司品牌信息，用漫剧老李制作一条 35 秒左右的电影级真人实拍商业宣传广告片：真实人物自然手持并展示产品核心质感，突出公司理念与产品卖点，全程真人实拍拒绝 3D/动漫，使用 Google Flow omni-1.2-flash 原生带音频直出。",
+      "请结合我上传的产品图片与公司品牌信息，用漫剧老李制作一条 35 秒左右的电影级真人实拍商业宣传广告片：真实人物自然手持并展示产品核心质感，突出公司理念与产品卖点，全程真人实拍拒绝 3D/动漫，采用原生声画同步直出。",
   },
   {
     title: "漫剧老李 ·《破晓之光》≤40秒 真人实拍品牌概念广告片",
     tag: "manju-laoli-skill",
     prompt:
-      "帮我用漫剧老李制作一条 35 秒左右的 AI 品牌宣传概念广告片：两位真实演员（28岁女性创意总监沈知夏与36岁男性首席设计师陆景深）在晨光落地窗极简建筑空间里，通过 5 段电影级镜头阐述品牌「以极简科技重塑日常质感」的理念，要求全程真实人物实拍（不要3D/动漫），使用 Google Flow omni-1.2-flash 原生带音频视频直出。",
+      "帮我用漫剧老李制作一条 35 秒左右的 AI 品牌宣传概念广告片：两位真实演员（28岁女性创意总监沈知夏与36岁男性首席设计师陆景深）在晨光落地窗极简建筑空间里，通过 5 段电影级镜头阐述品牌「以极简科技重塑日常质感」的理念，要求全程真实人物实拍（不要3D/动漫），采用原生声画同步直出。",
   },
   {
     title: "《雨夜捡猫》30秒真人实拍连续剧",
     tag: "short-drama-video",
     prompt:
-      "一个下雨的夜，28岁小姐姐苏念捡了只流浪猫回家，65岁婆婆陈秀兰不同意，说不许养猫，苏念说就留它住一宿明天带去单位，婆婆勉强同意，然后抱进了房间。做成 30 秒完整真人实拍连续剧，人物、衣服和客厅保持 100% 一致，使用 Google Flow omni-1.2-flash 原生人声对白。",
+      "一个下雨的夜，28岁小姐姐苏念捡了只流浪猫回家，65岁婆婆陈秀兰不同意，说不许养猫，苏念说就留它住一宿明天带去单位，婆婆勉强同意，然后抱进了房间。做成 30 秒完整真人实拍连续剧，人物、衣服和客厅保持 100% 一致，使用原生人声对白。",
   },
 ];
 
@@ -1071,17 +1071,17 @@ export default function ConversationalSkillAgentPage() {
                         : "bg-amber-50 border-amber-300 text-amber-800"
                     }`}
                   >
-                    FFmpeg QC：
+                    成片质检：
                     {qa.qc_inspection.black_frames_detected ? "⚠有黑帧" : "✓无黑帧"} ·{" "}
                     {qa.qc_inspection.long_silence_detected ? "⚠有长静音" : "✓无断声"}
-                    {qa.qc_inspection.integrated_lufs != null ? ` · ${qa.qc_inspection.integrated_lufs} LUFS` : ""}
+                    {qa.qc_inspection.integrated_lufs != null ? ` · 响度 ${qa.qc_inspection.integrated_lufs} dB` : ""}
                   </span>
                 )}
               </div>
               {qa.qc_inspection?.contact_sheet_url && (
                 <div className="rounded-xl bg-white border border-slate-200 p-2.5 space-y-1.5">
                   <div className="text-[11px] font-semibold text-slate-700">
-                    FFmpeg 自动抽帧视觉总览表（Contact Sheet · 一眼排雷黑帧/崩图）
+                    成片自动抽帧预览总览图（快速检查黑帧/异常画面）
                   </div>
                   <img
                     src={mediaUrl(qa.qc_inspection.contact_sheet_url)}
@@ -1415,21 +1415,21 @@ export default function ConversationalSkillAgentPage() {
                 <Cpu className="h-3 w-3 text-indigo-600" />
                 {providerStatus.default_video_provider === "gflow_first" ||
                 providerStatus.default_video_provider === "gflow_only"
-                  ? "Google Flow 原生音画优先"
+                  ? "原生声画优先"
                   : providerStatus.priority === "minimax_only"
-                  ? "仅 MiniMax 海螺 (.env)"
+                  ? "标准动态通道"
                   : providerStatus.priority === "gemini_only"
-                  ? "Google Gemini (.env)"
-                  : "MiniMax 优先 · Google 兜底"}
+                  ? "高清原生声画"
+                  : "智能混合通道"}
               </div>
               <div className="text-slate-500 leading-snug">
-                默认视频：
+                默认模式：
                 {providerStatus.default_video_provider === "gflow_first" ||
                 providerStatus.default_video_provider === "gflow_only"
-                  ? "Flow Omni 1.2 Flash（带原生音频）"
+                  ? "原生声画同步（带人声）"
                   : providerStatus.default_video_provider === "gemini_omni"
-                  ? "Omni 1.2 Flash"
-                  : providerStatus.minimax_video_model}
+                  ? "高清原生声画"
+                  : "标准动态生成"}
               </div>
               <div className="text-slate-500 leading-snug">
                 默认画风：真人实拍（禁默认 3D）
@@ -1611,13 +1611,13 @@ export default function ConversationalSkillAgentPage() {
               <div className="text-center space-y-2">
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-xs font-semibold text-indigo-700">
                   <Volume2 className="h-3.5 w-3.5" />
-                  真人实拍默认 · Google Flow Omni 1.2 Flash 原生带音频 · 锁首帧防换脸
+                  真人实拍默认 · 原生声画同步直出 · 锁首帧防换脸
                 </div>
                 <h2 className="text-xl font-bold text-slate-900">
                   上传产品图片或输入公司/品牌，一键生成真人实拍广告片、宣传片或短剧
                 </h2>
                 <p className="text-xs text-slate-500">
-                  支持直接上传产品实拍图 / 公司实景 / Logo（自动提取视觉 DNA 锁防跑品）· 默认真人出演 + Google Flow omni-1.2-flash 原生带音频直出
+                  支持直接上传产品实拍图 / 公司实景 / Logo（自动锁定商品外观）· 默认真人出演 + 原生声画同步直出
                 </p>
               </div>
 
@@ -1868,8 +1868,8 @@ export default function ConversationalSkillAgentPage() {
                     <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                     <span>
                       {activeRun.current_stage === "generating_casting"
-                        ? "Agent 正在按真人实拍一致性铁律生成角色定妆照、固定空场景与全部段落锁定首帧（优先 CLIProxy gemini-3.1-flash-image，兜底 Google Flow）..."
-                        : "Agent 正在通过 Google Flow omni-1.2-flash 生成带原生音频的动态视频并逐镜对齐交付成片，请稍候..."}
+                        ? "Agent 正在按真人实拍一致性规范生成角色定妆照、固定空场景与全部段落锁定首帧..."
+                        : "Agent 正在生成原生声画同步动态视频并逐镜对齐交付成片，请稍候..."}
                     </span>
                   </div>
                   <button
@@ -2071,9 +2071,9 @@ export default function ConversationalSkillAgentPage() {
                       onChange={(e) => setTtsEngine(e.target.value as "edge_tts" | "gemini_tts" | "minimax_tts")}
                       className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700"
                     >
-                      <option value="edge_tts">音频：Flow Omni 原生音频优先（兜底免费 Edge-TTS · 默认）</option>
-                      <option value="gemini_tts">兜底配音：Gemini 3.8 TTS</option>
-                      <option value="minimax_tts">兜底配音：MiniMax Speech 2.6（可选）</option>
+                      <option value="edge_tts">音频：原生人声优先（经济兜底配音 · 默认）</option>
+                      <option value="gemini_tts">兜底配音：细腻情感声线</option>
+                      <option value="minimax_tts">兜底配音：自然带货声线（可选）</option>
                     </select>
                   </>
                 )}

@@ -66,7 +66,7 @@ export default function ReviewWallPage() {
     setBusyKey(`approve_${taskId}`);
     try {
       await api.approveTask(taskId);
-      setNotice(`任务 #${taskId} 已审核通过，正在进入 Omni Flash & FFmpeg 成片渲染！`);
+      setNotice(`任务 #${taskId} 已审核通过，正在进入成片渲染合成！`);
       setSelectedIds((prev) => prev.filter((x) => x !== taskId));
       await load();
     } finally {
@@ -195,7 +195,7 @@ export default function ReviewWallPage() {
                             : "bg-emerald-100 text-emerald-700"
                         }`}
                       >
-                        {shot.render_mode === "ai_video" ? "Omni Flash AI动态" : "FFmpeg 省钱运镜"}
+                        {shot.render_mode === "ai_video" ? "AI 动态画面" : "轻量动效运镜"}
                       </span>
                     </div>
 

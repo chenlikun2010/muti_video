@@ -70,7 +70,7 @@ function resolveTaskWorkbench(t: VideoTask): WorkbenchType {
 function strategyLabel(strategy: string): string {
   if (strategy === "smart_edit") return "Claude 规范智能精剪";
   if (strategy === "slideshow_only") return "图文轮播 · ¥0 视频费";
-  if (strategy === "hyperframes_ecom") return "HyperFrames 100% 锁品动效";
+  if (strategy === "hyperframes_ecom") return "100% 锁品动效成片";
   if (strategy === "hybrid") return "极速省钱混剪档";
   return "全 AI 动态档";
 }
@@ -104,7 +104,7 @@ export default function DashboardPage() {
       setAgentRuns(runs);
       setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "无法连接后端服务，请确认 FastAPI (8000) 已启动");
+      setError(e instanceof Error ? e.message : "暂时无法连接服务，请稍后刷新重试");
     } finally {
       setLoading(false);
     }
@@ -226,7 +226,7 @@ export default function DashboardPage() {
           <div className="mt-2 text-2xl font-bold text-emerald-700">
             ¥{(summary?.avg_cost_cny ?? 0).toFixed(2)}
           </div>
-          <div className="mt-1 text-xs text-slate-400">HyperFrames 锁品 / 图文模式 ¥0 视频模型费</div>
+          <div className="mt-1 text-xs text-slate-400">锁品动效 / 图文模式高性价比出片</div>
         </div>
 
         <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-sm">
@@ -291,7 +291,7 @@ export default function DashboardPage() {
             <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-indigo-600 transition" />
           </div>
           <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-            默认 HyperFrames 100% 锁品动效 + 口播配音 + FFmpeg 质检，杜绝产品变形。
+            默认 100% 锁品动效 + 口播配音 + 成片质检，杜绝产品变形。
           </p>
         </Link>
         <Link
@@ -306,7 +306,7 @@ export default function DashboardPage() {
             <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-teal-600 transition" />
           </div>
           <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-            CLIProxy 图生图 + 舒缓免费 BGM + 可选 MiniMax/谷歌配音，零视频模型成本。
+            多角度锁品生图 + 舒缓免费配乐 + 多语种字幕与配音，快速出片。
           </p>
         </Link>
         <Link
@@ -321,7 +321,7 @@ export default function DashboardPage() {
             <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-fuchsia-600 transition" />
           </div>
           <p className="mt-1.5 text-xs text-slate-500 leading-relaxed">
-            两段式定妆锁脸 + 多角色反差配音 + 15 秒控本反转微短剧，支持 Google Flow。
+            两段式定妆锁脸 + 多角色反差配音 + 15 秒控本反转微短剧，支持原生人声直出。
           </p>
         </Link>
         <Link
@@ -370,7 +370,7 @@ export default function DashboardPage() {
               </button>
             ))}
           </div>
-          <span className="text-xs text-slate-400">每 5 秒自动同步 MySQL 任务状态</span>
+          <span className="text-xs text-slate-400">每 5 秒自动同步最新任务状态</span>
         </div>
 
         {loading ? (
@@ -493,7 +493,7 @@ export default function DashboardPage() {
                           <span>{strategyLabel(t.render_strategy)}</span>
                           {qc?.engine_used === "hyperframes" && (
                             <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                              HF + FFmpeg 质检{qc.passed ? "✓" : ""}
+                              成片质检{qc.passed ? "通过 ✓" : ""}
                             </span>
                           )}
                         </div>

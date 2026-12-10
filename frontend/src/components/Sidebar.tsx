@@ -168,23 +168,19 @@ export function Sidebar() {
         {st ? (
           <>
             <div className="flex justify-between text-slate-400">
-              <span>生产环境</span>
+              <span>运行模式</span>
               <span className="text-slate-200">
                 {st.mock_ai_mode
-                  ? "零费演练 Mock"
+                  ? "演练模式"
                   : st.enterprise_mode
                     ? "企业云端"
-                    : "云端协同"}
+                    : "云端在线"}
               </span>
             </div>
             <div className="flex justify-between text-slate-400">
-              <span>数据库</span>
-              <span className="text-slate-200 uppercase">{st.database_dialect}</span>
-            </div>
-            <div className="flex justify-between text-slate-400">
-              <span>本地 FFmpeg</span>
+              <span>渲染服务</span>
               <span className={st.ffmpeg_available ? "text-emerald-400" : "text-rose-400"}>
-                {st.ffmpeg_available ? "已就绪" : "未检测到"}
+                {st.ffmpeg_available ? "已就绪" : "维护中"}
               </span>
             </div>
           </>

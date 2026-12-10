@@ -195,6 +195,12 @@ def build_hyperframes_slideshow_project(
 
     total_duration = round(max(2.0, cursor), 3)
 
+    # 清理商品名称中的平台活动前缀（如 【TikTokShopHolidayHaul】），避免中文括号标签直接印进海外视频
+    import re
+    clean_product_name = re.sub(r"^(?:【[^】]*】\s*)+", "", (product_name or "").strip()).strip() or (product_name or "").strip()
+    if len(clean_product_name) > 42:
+        clean_product_name = clean_product_name[:41].rstrip() + "…"
+
     # 构建每张图文卡片 DOM（全部标为 class="clip" + data-start + data-duration，通过 HyperFrames lint）
     # 注意：严禁把内部分镜导演提示词 scene_summary 渲染进观众看到的视频画面，仅展示口播字幕 caption！
     slide_dom_blocks: list[str] = []
@@ -205,7 +211,7 @@ def build_hyperframes_slideshow_project(
         if enable_subtitles and cap_html:
             caption_block = f"""
           <div class="caption-card" id="cap-{idx}">
-            <div class="caption-pill">{html.escape(product_name)} · {item["num"]}/{total_slides:02d}</div>
+            <div class="caption-pill">{html.escape(clean_product_name)} · {item["num"]}/{total_slides:02d}</div>
             <h2 class="caption-title">{cap_html}</h2>
           </div>"""
 

@@ -4,12 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  CheckCircle2,
   Clock,
+  Globe,
   ImagePlus,
   Images,
   Music,
-  Package,
   Sparkles,
   Trash2,
   UploadCloud,
@@ -19,12 +18,13 @@ import {
   api,
   BgmTrack,
   CostEstimate,
+  LanguageOption,
   mediaUrl,
   Product,
-  ProviderRoutingStatus,
   VideoTask,
   VoiceOption,
 } from "@/lib/api";
+import { ClientProductPicker } from "@/components/ClientProductPicker";
 import { CostEstimatorCard } from "@/components/CostEstimatorCard";
 
 interface LocalImageItem {
@@ -41,10 +41,23 @@ const ASSET_ROLES = [
   { value: "scene", label: "场景参考" },
 ];
 
+const DEFAULT_TIKTOK_LANGUAGES: LanguageOption[] = [
+  { code: "en-US", label: "英语（English）", native_name: "English", english_name: "English", region_hint: "美区 / 欧美", default_edge_voice: "en-US-JennyNeural", minimax_language_boost: "English", is_tiktok_supported: true },
+  { code: "ko-KR", label: "韩语（한국어）", native_name: "한국어", english_name: "Korean", region_hint: "韩国 TikTok", default_edge_voice: "ko-KR-SunHiNeural", minimax_language_boost: "Korean", is_tiktok_supported: true },
+  { code: "ja-JP", label: "日语（日本語）", native_name: "日本語", english_name: "Japanese", region_hint: "日本 TikTok", default_edge_voice: "ja-JP-NanamiNeural", minimax_language_boost: "Japanese", is_tiktok_supported: true },
+  { code: "de-DE", label: "德语（Deutsch）", native_name: "Deutsch", english_name: "German", region_hint: "德国 / 德语区", default_edge_voice: "de-DE-KatjaNeural", minimax_language_boost: "German", is_tiktok_supported: true },
+  { code: "ms-MY", label: "马来语（Bahasa Melayu）", native_name: "Bahasa Melayu", english_name: "Malay", region_hint: "马来西亚 TikTok", default_edge_voice: "ms-MY-YasminNeural", minimax_language_boost: "Malay", is_tiktok_supported: true },
+  { code: "th-TH", label: "泰语（ภาษาไทย）", native_name: "ภาษาไทย", english_name: "Thai", region_hint: "泰国 TikTok", default_edge_voice: "th-TH-PremwadeeNeural", minimax_language_boost: "Thai", is_tiktok_supported: true },
+  { code: "vi-VN", label: "越南语（Tiếng Việt）", native_name: "Tiếng Việt", english_name: "Vietnamese", region_hint: "越南 TikTok", default_edge_voice: "vi-VN-HoaiMyNeural", minimax_language_boost: "Vietnamese", is_tiktok_supported: true },
+  { code: "id-ID", label: "印尼语（Bahasa Indonesia）", native_name: "Bahasa Indonesia", english_name: "Indonesian", region_hint: "印尼 TikTok", default_edge_voice: "id-ID-GadisNeural", minimax_language_boost: "Indonesian", is_tiktok_supported: true },
+  { code: "es-ES", label: "西班牙语（Español）", native_name: "Español", english_name: "Spanish", region_hint: "西班牙 / 拉美", default_edge_voice: "es-ES-ElviraNeural", minimax_language_boost: "Spanish", is_tiktok_supported: true },
+  { code: "fr-FR", label: "法语（Français）", native_name: "Français", english_name: "French", region_hint: "法国 / 法语区", default_edge_voice: "fr-FR-DeniseNeural", minimax_language_boost: "French", is_tiktok_supported: true },
+];
+
 const VISUAL_STYLES = [
-  { value: "cream_minimal", label: "极简奶油风", desc: "柔和自然光 · 小红书/抖音种草爆款" },
-  { value: "studio_luxury", label: "高级棚拍风", desc: "商业质感布光 · 突出细节与高级感" },
-  { value: "warm_home", label: "温馨居家风", desc: "真实生活场景 · 亲切自然无距离感" },
+  { value: "cream_minimal", label: "极简奶油风", desc: "柔和自然光 · 精致生活种草" },
+  { value: "studio_luxury", label: "高级棚拍风", desc: "商业质感布光 · 突出细节与质感" },
+  { value: "warm_home", label: "温馨居家风", desc: "真实生活场景 · 亲切自然有代入感" },
   { value: "tech_clean", label: "科技干净风", desc: "清爽利落构图 · 数码家电/功能亮点" },
 ] as const;
 
@@ -55,29 +68,36 @@ const TRANSITION_OPTIONS = [
   { value: "cut", label: "干脆直切" },
 ] as const;
 
+const MOOD_LABELS: Record<string, string> = {
+  warm_daily: "温馨日常",
+  romantic_sweet: "轻柔治愈",
+  tech_upbeat: "现代轻快",
+  quirky_twist: "俏皮种草",
+  tense_comedy: "戏剧节奏",
+};
+
 const STATUS_LABELS: Record<string, { text: string; cls: string }> = {
   PENDING: { text: "排队中", cls: "bg-slate-100 text-slate-600" },
   SCRIPTING: { text: "策划图文", cls: "bg-sky-100 text-sky-700" },
-  KEYFRAME_GEN: { text: "图生图绘制中", cls: "bg-indigo-100 text-indigo-700" },
+  KEYFRAME_GEN: { text: "生成介绍图中", cls: "bg-indigo-100 text-indigo-700" },
   WAIT_REVIEW: { text: "待审图放行", cls: "bg-amber-100 text-amber-800" },
-  VIDEO_GEN: { text: "本地运镜渲染", cls: "bg-violet-100 text-violet-700" },
-  POST_PROCESS: { text: "合成 BGM 成片", cls: "bg-fuchsia-100 text-fuchsia-700" },
+  VIDEO_GEN: { text: "动效渲染中", cls: "bg-violet-100 text-violet-700" },
+  POST_PROCESS: { text: "合成配乐成片", cls: "bg-fuchsia-100 text-fuchsia-700" },
   COMPLETED: { text: "已完成", cls: "bg-emerald-100 text-emerald-700" },
   FAILED: { text: "失败", cls: "bg-rose-100 text-rose-700" },
 };
 
 export default function SlideshowWorkbenchPage() {
   const router = useRouter();
-  const [products, setProducts] = useState<Product[]>([]);
   const [recentTasks, setRecentTasks] = useState<VideoTask[]>([]);
   const [bgmTracks, setBgmTracks] = useState<BgmTrack[]>([]);
   const [sfxCount, setSfxCount] = useState(0);
-  const [providerInfo, setProviderInfo] = useState<ProviderRoutingStatus | null>(null);
   const [estimate, setEstimate] = useState<CostEstimate | null>(null);
 
-  // 商品来源：新建上传 or 复用已有商品
-  const [productSource, setProductSource] = useState<"new" | "existing">("new");
-  const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+  // 商品来源：复用客户产品库 or 新建上传
+  const [productSource, setProductSource] = useState<"existing" | "new">("existing");
+  const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
+  const [reusedProduct, setReusedProduct] = useState<Product | null>(null);
 
   // 新建商品表单
   const [sku, setSku] = useState("");
@@ -87,15 +107,15 @@ export default function SlideshowWorkbenchPage() {
   const [brandGuidelines, setBrandGuidelines] = useState("");
   const [images, setImages] = useState<LocalImageItem[]>([]);
 
+  // 投放平台与语种（与单品视频工作台对齐）
+  const [platform, setPlatform] = useState<"douyin" | "tiktok">("tiktok");
+  const [language, setLanguage] = useState("en-US");
+  const [tiktokLanguages, setTiktokLanguages] = useState<LanguageOption[]>(DEFAULT_TIKTOK_LANGUAGES);
+
   // 图文视频核心配置
-  const [platform, setPlatform] = useState<"douyin" | "tiktok">("douyin");
-  const [language, setLanguage] = useState("zh-CN");
   const [aspectRatio, setAspectRatio] = useState("9:16");
   const [resolution, setResolution] = useState("720p");
   const [billingTier, setBillingTier] = useState<"batch" | "standard">("batch");
-  const [imageProvider, setImageProvider] = useState<
-    "auto" | "cliproxy_gemini" | "cliproxy_gpt" | "gemini_nano" | "minimax_h3"
-  >("auto");
   const [visualStyle, setVisualStyle] = useState<"cream_minimal" | "studio_luxury" | "warm_home" | "tech_clean">("cream_minimal");
   const [slideCount, setSlideCount] = useState<number>(5);
   const [slideDurationSec, setSlideDurationSec] = useState<number>(3);
@@ -106,9 +126,9 @@ export default function SlideshowWorkbenchPage() {
   const [inputMode, setInputMode] = useState<"auto_script" | "custom_script">("auto_script");
   const [userScript, setUserScript] = useState("");
 
-  // 背景音乐、音效与字幕（默认指定「轻快种草节拍」，清新自然）
+  // 背景音乐、音效与字幕（默认指定「内置·轻松日常治愈轻音乐」，支持自由切换与试听）
   const [bgmMode, setBgmMode] = useState<"mood_auto" | "specific_track" | "none">("specific_track");
-  const [bgmMood, setBgmMood] = useState<"warm_daily" | "romantic_sweet" | "tech_upbeat" | "quirky_twist" | "tense_comedy">("quirky_twist");
+  const [bgmMood, setBgmMood] = useState<"warm_daily" | "romantic_sweet" | "tech_upbeat" | "quirky_twist" | "tense_comedy">("warm_daily");
   const [bgmTrackId, setBgmTrackId] = useState<number | null>(null);
   const [sfxPreset, setSfxPreset] = useState<"subtle" | "auto" | "none">("subtle");
   const [enableSubtitles, setEnableSubtitles] = useState(true);
@@ -130,30 +150,31 @@ export default function SlideshowWorkbenchPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api
-      .getProviderRouting()
-      .then(setProviderInfo)
-      .catch(() => { });
-    api
-      .listProducts()
-      .then((list) => {
-        setProducts(list);
-        const qPid =
-          typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("product_id") || 0) : 0;
-        const hit = qPid ? list.find((p) => p.id === qPid) : null;
-        if (hit) {
-          setSelectedProductId(hit.id);
-        } else if (list.length > 0) {
-          setSelectedProductId(list[0].id);
-        }
-      })
-      .catch(() => { });
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const qCid = sp.get("client_id");
+      const qPid = sp.get("product_id");
+      if (qCid) setSelectedClientId(Number(qCid));
+      if (qPid) {
+        setProductSource("existing");
+        api
+          .listProducts({ clientId: qCid ? Number(qCid) : undefined })
+          .then((list) => {
+            const hit = list.find((p) => p.id === Number(qPid));
+            if (hit) {
+              setReusedProduct(hit);
+              if (hit.client_id) setSelectedClientId(hit.client_id);
+            }
+          })
+          .catch(() => {});
+      }
+    }
     api
       .listTasks()
       .then((all) => {
         setRecentTasks(all.filter((t) => t.render_strategy === "slideshow_only").slice(0, 6));
       })
-      .catch(() => { });
+      .catch(() => {});
     api
       .listVoices()
       .then((vc) => {
@@ -161,8 +182,10 @@ export default function SlideshowWorkbenchPage() {
         if (vc.minimax_voices.length > 0) {
           setVoiceName(vc.minimax_voices[0].id);
         }
+        const tkLangs = (vc.languages || []).filter((l) => l.is_tiktok_supported);
+        if (tkLangs.length > 0) setTiktokLanguages(tkLangs);
       })
-      .catch(() => { });
+      .catch(() => {});
     api
       .listBgmTracks()
       .then((all) => {
@@ -171,12 +194,12 @@ export default function SlideshowWorkbenchPage() {
         setBgmTracks(bgms);
         setSfxCount(sfxs.length);
         const preferred =
-          bgms.find((x) => x.name.includes("轻快种草节拍")) ||
-          bgms.find((x) => x.name.includes("俏皮轻快")) ||
+          bgms.find((x) => x.name.includes("轻松日常治愈轻音乐")) ||
+          bgms.find((x) => x.mood_tag === "warm_daily") ||
           bgms[0];
         if (preferred) setBgmTrackId(preferred.id);
       })
-      .catch(() => { });
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -189,12 +212,12 @@ export default function SlideshowWorkbenchPage() {
         task_count: 1,
       })
       .then(setEstimate)
-      .catch(() => { });
+      .catch(() => {});
   }, [resolution, billingTier, slideCount]);
 
-  const selectedProduct = useMemo(
-    () => products.find((p) => p.id === selectedProductId) || null,
-    [products, selectedProductId]
+  const selectedBgmTrack = useMemo(
+    () => bgmTracks.find((t) => t.id === bgmTrackId) || null,
+    [bgmTracks, bgmTrackId]
   );
 
   const estimatedDurationSec = useMemo(() => {
@@ -202,9 +225,31 @@ export default function SlideshowWorkbenchPage() {
     return Math.max(4, Math.round(slideCount * slideDurationSec - overlap));
   }, [slideCount, slideDurationSec, transitionStyle]);
 
+  const resolveDefaultEdgeVoice = (langCode: string): string => {
+    if (langCode === "zh-CN") return "zh-CN-XiaoxiaoNeural";
+    const found = tiktokLanguages.find((l) => l.code === langCode);
+    if (found?.default_edge_voice) return found.default_edge_voice;
+    const prefix = langCode.split("-")[0].toLowerCase();
+    const matchedEdge = voiceCatalog.edge_voices.find((v) =>
+      (v.language || v.id).toLowerCase().startsWith(`${prefix}-`)
+    );
+    return matchedEdge?.id || "en-US-JennyNeural";
+  };
+
+  const handleLanguageSwitch = (nextLang: string) => {
+    setLanguage(nextLang);
+    if (ttsEngine === "edge_tts") {
+      setVoiceName(resolveDefaultEdgeVoice(nextLang));
+    }
+  };
+
   const handlePlatformSwitch = (nextPlatform: "douyin" | "tiktok") => {
     setPlatform(nextPlatform);
-    setLanguage(nextPlatform === "douyin" ? "zh-CN" : "en-US");
+    const nextLang = nextPlatform === "douyin" ? "zh-CN" : language === "zh-CN" ? "en-US" : language;
+    setLanguage(nextLang);
+    if (ttsEngine === "edge_tts") {
+      setVoiceName(resolveDefaultEdgeVoice(nextLang));
+    }
   };
 
   const handleFilesSelected = (fileList: FileList | null) => {
@@ -236,27 +281,27 @@ export default function SlideshowWorkbenchPage() {
     let taskTitle: string;
 
     if (productSource === "existing") {
-      if (!selectedProduct) {
-        setError("请选择一个已有商品，或切换到「上传新商品」");
+      if (!reusedProduct) {
+        setError("请先从客户产品库选择一个商品，或切换到「上传新商品」");
         return;
       }
-      if (!selectedProduct.assets || selectedProduct.assets.length === 0) {
+      if (!reusedProduct.assets || reusedProduct.assets.length === 0) {
         setError("所选商品暂无参考图，请切换其他商品或上传新商品图");
         return;
       }
-      productId = selectedProduct.id;
-      taskTitle = `${selectedProduct.name} · ${slideCount}图舒缓图文视频`;
+      productId = reusedProduct.id;
+      taskTitle = `${reusedProduct.name} · ${slideCount}图图文视频`;
     } else {
       if (!name.trim()) {
         setError("请输入商品名称");
         return;
       }
       if (images.length === 0) {
-        setError("请至少上传 1 张产品实拍图（最多支持 14 张图生图锁品）");
+        setError("请至少上传 1 张产品实拍图（最多支持 14 张）");
         return;
       }
       productId = -1;
-      taskTitle = `${name.trim()} · ${slideCount}图舒缓图文视频`;
+      taskTitle = `${name.trim()} · ${slideCount}图图文视频`;
     }
 
     if (inputMode === "custom_script" && !userScript.trim()) {
@@ -273,6 +318,8 @@ export default function SlideshowWorkbenchPage() {
           category,
           description: description.trim() || `${name.trim()} 高颜值实拍产品展示`,
           brand_guidelines: brandGuidelines.trim(),
+          client_id: selectedClientId,
+          sync_to_kb: Boolean(selectedClientId),
         });
         await api.uploadProductAssets(
           created.id,
@@ -299,18 +346,19 @@ export default function SlideshowWorkbenchPage() {
           tts_engine: ttsEngine,
           audio_sync_mode: "tts_voiceover",
           enable_subtitles: enableSubtitles,
-          voice_name: voiceName || (language === "zh-CN" ? "zh-CN-XiaoxiaoNeural" : "en-US-JennyNeural"),
+          voice_name: voiceName || resolveDefaultEdgeVoice(language),
           bgm_mode: bgmMode,
           bgm_mood: bgmMood,
           bgm_track_id: bgmMode === "specific_track" ? bgmTrackId : null,
           enable_sfx: sfxPreset !== "none",
           sfx_preset: sfxPreset,
-          image_provider: imageProvider,
+          image_provider: "auto",
           slide_count: slideCount,
           slide_duration_sec: slideDurationSec,
           transition_style: transitionStyle,
           visual_style: visualStyle,
           compose_engine: composeEngine,
+          client_id: selectedClientId,
         },
       });
 
@@ -321,14 +369,6 @@ export default function SlideshowWorkbenchPage() {
     }
   };
 
-  const envImageLabel = providerInfo
-    ? providerInfo.prefer_cliproxy_image && providerInfo.cliproxy_configured
-      ? `CLIProxy: ${providerInfo.cliproxy_image_model || "gemini-3.1-flash-image"}`
-      : providerInfo.priority === "minimax_first" || providerInfo.priority === "minimax_only"
-        ? providerInfo.minimax_image_model
-        : providerInfo.gemini_image_model
-    : "CLIProxy 优先";
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -337,11 +377,11 @@ export default function SlideshowWorkbenchPage() {
             <h1 className="text-2xl font-bold text-slate-900">图文视频工坊</h1>
             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700">
               <Sparkles className="h-3.5 w-3.5" />
-              零视频模型费用 · 优先 CLIProxy 生图
+              高性价比 · 100% 锁品不跑形
             </span>
           </div>
           <p className="mt-1.5 text-sm text-slate-500">
-            优先通过本地 CLIProxy 调用 <code className="rounded bg-slate-100 px-1 py-0.5 text-xs text-slate-700">gemini-3.1-flash-image</code> / <code className="rounded bg-slate-100 px-1 py-0.5 text-xs text-slate-700">gpt-image-2</code> 批量生成多角度卖点介绍图，再由本地 FFmpeg 免费合成柔和运镜转场 + 舒缓背景音乐成片，彻底省去视频模型费用。
+            按目标投放平台与语言自动策划多角度卖点展示图，一键合成丝滑动效转场、安全区卖点字幕与舒缓背景音乐，快速产出适合店铺上新与测款的图文短视频。
           </p>
         </div>
         <Link
@@ -349,96 +389,139 @@ export default function SlideshowWorkbenchPage() {
           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-sm hover:border-indigo-300 hover:text-indigo-700"
         >
           <Music className="h-3.5 w-3.5 text-indigo-600" />
-          管理舒缓 BGM / 音效库（{bgmTracks.length} 首 BGM）
+          管理背景音乐与音效库（{bgmTracks.length} 首）
         </Link>
       </div>
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* 左侧主配置区 */}
         <div className="lg:col-span-2 space-y-6">
-          {/* 卡片 1：商品图片与卖点描述 */}
+          {/* 卡片 1：投放平台与目标语种（与单品视频工作台对齐） */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs text-white">
+                1
+              </span>
+              选择投放平台与目标语种
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => handlePlatformSwitch("douyin")}
+                className={`rounded-xl border p-3.5 text-left transition ${
+                  platform === "douyin"
+                    ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                    : "border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <div className="font-semibold text-sm text-slate-900">国内抖音 / 小红书</div>
+                <div className="text-xs text-slate-500 mt-0.5">
+                  中文卖点字幕与配音 · 9:16 竖屏 · 适配国内种草与带货场景
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePlatformSwitch("tiktok")}
+                className={`rounded-xl border p-3.5 text-left transition ${
+                  platform === "tiktok"
+                    ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                    : "border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                <div className="font-semibold text-sm text-slate-900">海外 TikTok Shop（多语种）</div>
+                <div className="text-xs text-slate-500 mt-0.5">
+                  默认美区英语 · 支持英/韩/日/德/马来/泰/越/印尼/西/法 · 全外语字幕与场景
+                </div>
+              </button>
+            </div>
+
+            {platform === "tiktok" && (
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-indigo-950 flex items-center gap-1.5">
+                    <Globe className="h-4 w-4 text-indigo-600" />
+                    选择海外 TikTok 目标语种（图文卖点文案、字幕与旁白自动切换为对应语言）
+                  </div>
+                  <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                    当前：{tiktokLanguages.find((l) => l.code === language)?.label || language}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {tiktokLanguages.map((lang) => {
+                    const active = language === lang.code;
+                    return (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => handleLanguageSwitch(lang.code)}
+                        className={`rounded-lg border px-2.5 py-2 text-left transition ${
+                          active
+                            ? "border-indigo-600 bg-white ring-1 ring-indigo-600 shadow-sm"
+                            : "border-indigo-200/70 bg-white/75 hover:bg-white"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-slate-900 truncate">{lang.label}</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                          {lang.code} · {lang.region_hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="text-[11px] text-indigo-800/85">
+                  所选语种将同步应用于画面场景风格、卡片卖点标题、视频字幕及可选语音旁白，避免出现中文混入海外视频。
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 卡片 2：商品图片与卖点描述 */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs text-white">
-                  1
+                  2
                 </span>
-                商品原图与产品描述（作为图生图严格锁品基准）
+                商品原图与产品描述（作为锁品视觉基准）
               </div>
               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
                 <button
                   type="button"
-                  onClick={() => setProductSource("new")}
-                  className={`rounded-md px-3 py-1 font-medium transition ${productSource === "new"
-                    ? "bg-white text-indigo-700 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
-                    }`}
+                  onClick={() => setProductSource("existing")}
+                  className={`rounded-md px-3 py-1 font-medium transition ${
+                    productSource === "existing"
+                      ? "bg-white text-indigo-700 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
                 >
-                  上传新商品
+                  复用客户产品库
                 </button>
                 <button
                   type="button"
-                  onClick={() => setProductSource("existing")}
-                  className={`rounded-md px-3 py-1 font-medium transition ${productSource === "existing"
-                    ? "bg-white text-indigo-700 shadow-sm"
-                    : "text-slate-600 hover:text-slate-900"
-                    }`}
+                  onClick={() => setProductSource("new")}
+                  className={`rounded-md px-3 py-1 font-medium transition ${
+                    productSource === "new"
+                      ? "bg-white text-indigo-700 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
                 >
-                  复用已有商品 ({products.length})
+                  上传新商品
                 </button>
               </div>
             </div>
 
             {productSource === "existing" ? (
-              <div className="space-y-3">
-                {products.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
-                    暂无历史商品，请切换到「上传新商品」上传产品实拍图。
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 max-h-64 overflow-y-auto pr-1">
-                    {products.map((p) => {
-                      const active = p.id === selectedProductId;
-                      const thumb = p.assets?.[0]?.media_url;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSelectedProductId(p.id)}
-                          className={`flex items-center gap-3 rounded-xl border p-2.5 text-left transition ${active
-                            ? "border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500"
-                            : "border-slate-200 hover:border-slate-300 bg-white"
-                            }`}
-                        >
-                          <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-slate-100 border border-slate-200">
-                            {thumb ? (
-                              <img
-                                src={mediaUrl(thumb)}
-                                alt={p.name}
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-slate-400">
-                                <Package className="h-5 w-5" />
-                              </div>
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-semibold text-slate-900">{p.name}</div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {p.sku} · {p.assets?.length || 0} 张实拍参考图
-                            </div>
-                            <div className="mt-0.5 line-clamp-1 text-[11px] text-slate-400">
-                              {p.description || "无补充卖点"}
-                            </div>
-                          </div>
-                          {active && <CheckCircle2 className="h-4 w-4 shrink-0 text-indigo-600" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <ClientProductPicker
+                selectedClientId={selectedClientId}
+                selectedProductId={reusedProduct?.id ?? null}
+                onClientChange={(cid) => setSelectedClientId(cid)}
+                onSelectProduct={(prod) => {
+                  setReusedProduct(prod);
+                  if (prod?.client_id) setSelectedClientId(prod.client_id);
+                }}
+                title="从客户产品库选择商品（自动带入实拍图与卖点）"
+              />
             ) : (
               <>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -447,7 +530,7 @@ export default function SlideshowWorkbenchPage() {
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="例如：打磨一体电动指甲刀"
+                      placeholder={platform === "tiktok" ? "例如：2-in-1 Electric Nail Clipper" : "例如：打磨一体电动指甲刀"}
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
@@ -485,7 +568,7 @@ export default function SlideshowWorkbenchPage() {
                     rows={3}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="例如：修剪打磨二合一、隐藏式安全刀头不伤肉、自带碎屑收纳仓一倒即净、低噪静音、Type-C 充电长续航，适合老人宝宝和日常精致护甲..."
+                    placeholder="例如：修剪打磨二合一、隐藏式安全刀头不伤手、自带碎屑收纳仓一倒即净、低噪静音、Type-C 充电长续航..."
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -497,7 +580,7 @@ export default function SlideshowWorkbenchPage() {
                   <input
                     value={brandGuidelines}
                     onChange={(e) => setBrandGuidelines(e.target.value)}
-                    placeholder="例如：保持机身珍珠白与玫瑰金配色一致、严禁篡改 Logo、背景干净无杂物"
+                    placeholder="例如：保持机身配色一致、严禁篡改 Logo、背景干净无杂物"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -506,7 +589,7 @@ export default function SlideshowWorkbenchPage() {
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="text-xs font-medium text-slate-700">
-                      上传产品实拍图（已选 {images.length}/14 张，多角度图可大幅提升图生图外观还原度）
+                      上传产品实拍图（已选 {images.length}/14 张，多角度图可大幅提升外观还原度）
                     </label>
                     <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
                       <ImagePlus className="h-3.5 w-3.5" />
@@ -582,109 +665,55 @@ export default function SlideshowWorkbenchPage() {
             )}
           </section>
 
-          {/* 卡片 2：图生图模型、视觉风格与轮播节奏 */}
+          {/* 卡片 3：画面风格、呈现方式与轮播节奏 */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs text-white">
-                2
+                3
               </span>
-              图生图模型与画面风格（全程跳过 AI 视频模型）
+              画面风格、排版动效与轮播节奏
             </div>
 
-            {/* 图生图模型选择 */}
+            {/* 呈现方式 */}
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-2">选择图生图 / 文生图模型（默认优先 CLIProxy）</label>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {[
-                  {
-                    value: "auto" as const,
-                    title: "CLIProxy 智能优先（推荐）",
-                    sub: `主：${envImageLabel} · 失败自动切 gpt-image-2`,
-                  },
-                  {
-                    value: "cliproxy_gemini" as const,
-                    title: "CLIProxy · gemini-3.1-flash-image",
-                    sub: "多图锁品精准 · 自然光商业质感极佳",
-                  },
-                  {
-                    value: "cliproxy_gpt" as const,
-                    title: "CLIProxy · gpt-image-2",
-                    sub: "OpenAI 原生 edits 图生图 · 画面干净稳定",
-                  },
-                  {
-                    value: "gemini_nano" as const,
-                    title: "直连 Nano Banana 2.1",
-                    sub: "备用直连通道（走 Google API Key）",
-                  },
-                  {
-                    value: "minimax_h3" as const,
-                    title: "直连 MiniMax-H3-Image",
-                    sub: "备用直连通道（走 MiniMax API Key）",
-                  },
-                ].map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => setImageProvider(opt.value)}
-                    className={`rounded-xl border p-3 text-left transition ${imageProvider === opt.value
-                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                      : "border-slate-200 hover:border-slate-300"
-                      }`}
-                  >
-                    <div className="text-xs font-semibold text-slate-900">{opt.title}</div>
-                    <div className="mt-1 text-[11px] text-slate-500">{opt.sub}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 视频动效合成引擎（HyperFrames vs FFmpeg） */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-medium text-slate-700">
-                  图文视频合成与质检引擎（均为 ¥0 本地渲染，成片后自动执行 FFmpeg 物理质检）
-                </label>
-                {providerInfo?.hyperframes_available && (
-                  <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                    HyperFrames 本地 CLI 已就绪
-                  </span>
-                )}
-              </div>
+              <label className="block text-xs font-medium text-slate-700 mb-2">画面包装与呈现方式</label>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <button
                   type="button"
                   onClick={() => setComposeEngine("hyperframes")}
-                  className={`rounded-xl border p-3.5 text-left transition ${composeEngine === "hyperframes"
-                    ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                    : "border-slate-200 hover:border-slate-300"
-                    }`}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    composeEngine === "hyperframes"
+                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-900">HyperFrames 动效引擎（推荐）</span>
+                    <span className="text-xs font-semibold text-slate-900">精致动效卡片（推荐）</span>
                     <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                      HTML + GSAP
+                      高质感
                     </span>
                   </div>
                   <div className="mt-1 text-[11px] leading-snug text-slate-500">
-                    电影级毛玻璃卖点卡片、顶部步骤进度条、确定性 GSAP 柔和运镜转场，渲染完毕自动交由 FFmpeg 做黑屏/定格/静音/响度质检与抽帧总览表。
+                    毛玻璃卖点卡片、顶部步骤进度条与柔和运镜转场，适合精品主图与高转化种草。
                   </div>
                 </button>
                 <button
                   type="button"
                   onClick={() => setComposeEngine("ffmpeg")}
-                  className={`rounded-xl border p-3.5 text-left transition ${composeEngine === "ffmpeg"
-                    ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                    : "border-slate-200 hover:border-slate-300"
-                    }`}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    composeEngine === "ffmpeg"
+                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                      : "border-slate-200 hover:border-slate-300"
+                  }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-900">FFmpeg 极速直出引擎</span>
+                    <span className="text-xs font-semibold text-slate-900">极速轻量轮播</span>
                     <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      秒级出片
+                      出片更快
                     </span>
                   </div>
                   <div className="mt-1 text-[11px] leading-snug text-slate-500">
-                    经典轻量 Ken Burns 静态运镜 + xfade 转场 + 安全区字幕 + 舒缓 BGM，适合超大批量快速测款，同样附带 FFmpeg 自动质检报告。
+                    经典平滑推拉运镜 + 安全区字幕 + 舒缓背景音乐，适合大批量快速上新测款。
                   </div>
                 </button>
               </div>
@@ -699,10 +728,11 @@ export default function SlideshowWorkbenchPage() {
                     key={st.value}
                     type="button"
                     onClick={() => setVisualStyle(st.value)}
-                    className={`rounded-xl border p-3 text-left transition ${visualStyle === st.value
-                      ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
-                      : "border-slate-200 hover:border-slate-300"
-                      }`}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      visualStyle === st.value
+                        ? "border-indigo-600 bg-indigo-50/70 ring-1 ring-indigo-600"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
                   >
                     <div className="text-xs font-semibold text-slate-900">{st.label}</div>
                     <div className="mt-1 text-[11px] leading-snug text-slate-500">{st.desc}</div>
@@ -712,7 +742,7 @@ export default function SlideshowWorkbenchPage() {
             </div>
 
             {/* 页数、每张秒数、转场、画面参数 */}
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">生成介绍图张数</label>
                 <select
@@ -759,59 +789,31 @@ export default function SlideshowWorkbenchPage() {
                   onChange={(e) => setAspectRatio(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="9:16">9:16 竖屏（抖音/小红书）</option>
+                  <option value="9:16">9:16 竖屏（TikTok/抖音/小红书）</option>
                   <option value="16:9">16:9 横屏</option>
                   <option value="1:1">1:1 商品主图方屏</option>
                 </select>
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">投放渠道与字幕语言</label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handlePlatformSwitch("douyin")}
-                    className={`rounded-xl border py-2 text-xs font-semibold ${platform === "douyin"
-                      ? "border-indigo-600 bg-indigo-50 text-indigo-700"
-                      : "border-slate-200 text-slate-600"
-                      }`}
-                  >
-                    抖音 / 小红书（中文）
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePlatformSwitch("tiktok")}
-                    className={`rounded-xl border py-2 text-xs font-semibold ${platform === "tiktok"
-                      ? "border-indigo-600 bg-indigo-50 text-indigo-700"
-                      : "border-slate-200 text-slate-600"
-                      }`}
-                  >
-                    TikTok（English）
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">输出分辨率</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">输出清晰度</label>
                 <select
                   value={resolution}
                   onChange={(e) => setResolution(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="720p">720p（推荐 · 省费清晰）</option>
-                  <option value="1080p">1080p（高清细节）</option>
+                  <option value="720p">720p 高清（推荐）</option>
+                  <option value="1080p">1080p 超清细节</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">计费档位</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">生成速度档位</label>
                 <select
                   value={billingTier}
                   onChange={(e) => setBillingTier(e.target.value as "batch" | "standard")}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="batch">Batch 半价省钱通道</option>
-                  <option value="standard">Standard 标准通道</option>
+                  <option value="batch">经济省费档（推荐）</option>
+                  <option value="standard">标准优先档</option>
                 </select>
               </div>
             </div>
@@ -827,16 +829,18 @@ export default function SlideshowWorkbenchPage() {
                   <button
                     type="button"
                     onClick={() => setInputMode("auto_script")}
-                    className={`rounded-md px-2.5 py-1 font-medium ${inputMode === "auto_script" ? "bg-indigo-600 text-white" : "text-slate-600"
-                      }`}
+                    className={`rounded-md px-2.5 py-1 font-medium ${
+                      inputMode === "auto_script" ? "bg-indigo-600 text-white" : "text-slate-600"
+                    }`}
                   >
                     AI 自动策划 {slideCount} 张图
                   </button>
                   <button
                     type="button"
                     onClick={() => setInputMode("custom_script")}
-                    className={`rounded-md px-2.5 py-1 font-medium ${inputMode === "custom_script" ? "bg-indigo-600 text-white" : "text-slate-600"
-                      }`}
+                    className={`rounded-md px-2.5 py-1 font-medium ${
+                      inputMode === "custom_script" ? "bg-indigo-600 text-white" : "text-slate-600"
+                    }`}
                   >
                     自定义每张图文案
                   </button>
@@ -847,29 +851,33 @@ export default function SlideshowWorkbenchPage() {
                   rows={4}
                   value={userScript}
                   onChange={(e) => setUserScript(e.target.value)}
-                  placeholder={`示例：\n图1：奶油桌面全景封面，展示整机高级质感，字幕：修剪打磨一步到位\n图2：隐藏刀头特写，字幕：安全不伤肉 老人宝宝放心用\n图3：碎屑收纳仓开启，字幕：碎屑自动收集 不乱飞\n图4：日常居家使用场景，字幕：轻音柔和 居家出差都方便\n图5：精致礼盒定格，字幕：点左下角立享好价`}
+                  placeholder={
+                    platform === "tiktok"
+                      ? `示例（英文/目标语种）：\nSlide 1: Clean desktop hero shot, caption: Upgrade your daily routine\nSlide 2: Macro detail close-up, caption: Built with premium safe materials\nSlide 3: Easy everyday use, caption: Effortless & mess-free design\nSlide 4: Lifestyle scene, caption: Perfect for home and travel\nSlide 5: Closing CTA, caption: Tap below to shop now`
+                      : `示例：\n图1：奶油桌面全景封面，展示整机高级质感，字幕：颜值与实力一步到位\n图2：核心细节特写，字幕：贴心安全设计 家人放心用\n图3：便捷使用特写，字幕：省心顺手 一键搞定\n图4：日常居家使用场景，字幕：轻音柔和 居家出差都方便\n图5：精致定格收尾，字幕：点左下角立享好价`
+                  }
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed focus:border-indigo-500 focus:outline-none"
                 />
               ) : (
                 <p className="text-xs text-slate-500">
-                  AI 将根据上方商品描述自动设计 {slideCount} 张高转化产品介绍图（封面吸睛 → 核心卖点特写 → 材质工艺 → 居家使用场景 → 促单定格），预计总时长约{" "}
+                  AI 将结合目标平台（{platform === "tiktok" ? `TikTok · ${language}` : "抖音/小红书 · 中文"}）自动设计 {slideCount} 张高转化产品介绍图（封面吸睛 → 核心卖点特写 → 材质工艺 → 真实使用场景 → 促单定格），预计总时长约{" "}
                   <strong className="text-slate-800">{estimatedDurationSec} 秒</strong>。
                 </p>
               )}
             </div>
           </section>
 
-          {/* 卡片 3：舒缓背景音乐、音效与字幕 */}
+          {/* 卡片 4：背景音乐、音效与字幕 */}
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs text-white">
-                  3
+                  4
                 </span>
-                舒缓背景音乐、音效与字幕（本地 FFmpeg 免费混音）
+                背景音乐、音效与字幕配音
               </div>
               <span className="text-xs text-emerald-700 font-medium">
-                已就绪 {bgmTracks.length} 首 BGM / {sfxCount} 个音效
+                曲库可用 {bgmTracks.length} 首背景音乐 / {sfxCount} 个音效
               </span>
             </div>
 
@@ -881,8 +889,8 @@ export default function SlideshowWorkbenchPage() {
                   onChange={(e) => setBgmMode(e.target.value as typeof bgmMode)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="mood_auto">按舒缓氛围自动配乐（推荐）</option>
-                  <option value="specific_track">指定曲库单曲</option>
+                  <option value="specific_track">自选曲库单曲（推荐）</option>
+                  <option value="mood_auto">按氛围自动配乐</option>
                   <option value="none">不加背景音乐</option>
                 </select>
               </div>
@@ -895,7 +903,7 @@ export default function SlideshowWorkbenchPage() {
                     onChange={(e) => setBgmMood(e.target.value as typeof bgmMood)}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
-                    <option value="warm_daily">温馨日常 · 舒缓治愈（推荐）</option>
+                    <option value="warm_daily">温馨日常 · 轻松治愈（推荐）</option>
                     <option value="romantic_sweet">轻柔钢琴 · 优雅放松</option>
                     <option value="tech_upbeat">轻快清新 · 现代质感</option>
                     <option value="quirky_twist">俏皮轻节奏 · 种草吸睛</option>
@@ -905,7 +913,7 @@ export default function SlideshowWorkbenchPage() {
 
               {bgmMode === "specific_track" && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">选择曲库单曲</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">选择背景音乐</label>
                   <select
                     value={bgmTrackId ?? ""}
                     onChange={(e) => setBgmTrackId(e.target.value ? Number(e.target.value) : null)}
@@ -913,7 +921,7 @@ export default function SlideshowWorkbenchPage() {
                   >
                     {bgmTracks.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.name}（{t.mood_tag}）
+                        {t.name}（{MOOD_LABELS[t.mood_tag] || t.mood_tag}）
                       </option>
                     ))}
                   </select>
@@ -921,7 +929,7 @@ export default function SlideshowWorkbenchPage() {
               )}
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">转场轻柔音效 (Mixkit/内置)</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">转场轻柔音效</label>
                 <select
                   value={sfxPreset}
                   onChange={(e) => setSfxPreset(e.target.value as typeof sfxPreset)}
@@ -934,6 +942,22 @@ export default function SlideshowWorkbenchPage() {
               </div>
             </div>
 
+            {bgmMode === "specific_track" && selectedBgmTrack?.audio_url && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+                  <Music className="h-4 w-4 text-indigo-600 shrink-0" />
+                  <span className="font-medium truncate">试听：{selectedBgmTrack.name}</span>
+                </div>
+                <audio
+                  key={selectedBgmTrack.id}
+                  controls
+                  preload="none"
+                  src={mediaUrl(selectedBgmTrack.audio_url)}
+                  className="h-8 max-w-full sm:w-72"
+                />
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
               <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 p-3 cursor-pointer hover:bg-slate-50">
                 <input
@@ -944,7 +968,7 @@ export default function SlideshowWorkbenchPage() {
                 />
                 <div className="text-xs">
                   <div className="font-semibold text-slate-800">叠加卖点字幕</div>
-                  <div className="text-slate-500 mt-0.5">安全区展示每张图核心卖点文案</div>
+                  <div className="text-slate-500 mt-0.5">在安全区展示每张图核心卖点文案</div>
                 </div>
               </label>
 
@@ -957,7 +981,7 @@ export default function SlideshowWorkbenchPage() {
                 />
                 <div className="text-xs">
                   <div className="font-semibold text-slate-800">开启 AI 语音旁白配音</div>
-                  <div className="text-slate-500 mt-0.5">支持 MiniMax / 谷歌 Gemini / Edge-TTS，自动压低 BGM</div>
+                  <div className="text-slate-500 mt-0.5">按所选语种自动朗读卖点并柔和压低背景音</div>
                 </div>
               </label>
 
@@ -970,7 +994,7 @@ export default function SlideshowWorkbenchPage() {
                 />
                 <div className="text-xs">
                   <div className="font-semibold text-amber-900">人工审图再合成</div>
-                  <div className="text-amber-700 mt-0.5">先确认 {slideCount} 张介绍图满意后再 ¥0 拼视频</div>
+                  <div className="text-amber-700 mt-0.5">先确认 {slideCount} 张介绍图满意后再合成成片</div>
                 </div>
               </label>
             </div>
@@ -979,31 +1003,33 @@ export default function SlideshowWorkbenchPage() {
               <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-semibold text-indigo-950">
-                    AI 语音旁白引擎与音色选择（自动按每句语速延长单卡停留时长，绝不截断）
+                    语音旁白声线选择（自动匹配每句语速，避免话没说完就切页）
                   </div>
-                  <span className="text-[11px] text-indigo-700">配音期间舒缓 BGM 自动压低 -20 dB</span>
+                  <span className="text-[11px] text-indigo-700">旁白播放时背景音乐自动柔和避让</span>
                 </div>
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-700 mb-1">配音模型引擎</label>
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">配音风格档位</label>
                     <select
                       value={ttsEngine}
                       onChange={(e) => {
                         const next = e.target.value as "minimax_tts" | "gemini_tts" | "edge_tts";
                         setTtsEngine(next);
+                        if (next === "edge_tts") {
+                          setVoiceName(resolveDefaultEdgeVoice(language));
+                          return;
+                        }
                         const list =
                           next === "minimax_tts"
                             ? voiceCatalog.minimax_voices
-                            : next === "gemini_tts"
-                              ? voiceCatalog.gemini_voices
-                              : voiceCatalog.edge_voices;
+                            : voiceCatalog.gemini_voices;
                         if (list.length > 0) setVoiceName(list[0].id);
                       }}
                       className="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
                     >
-                      <option value="minimax_tts">MiniMax 海螺 Speech 2.6（中文自然种草推荐）</option>
-                      <option value="gemini_tts">Google Gemini 3.8 Flash-Lite TTS（情感细腻声线）</option>
-                      <option value="edge_tts">Edge-TTS 免费多音色（¥0 零成本）</option>
+                      <option value="minimax_tts">自然带货声线（多语种推荐）</option>
+                      <option value="gemini_tts">细腻情感声线</option>
+                      <option value="edge_tts">轻量多语种声线（经济零费）</option>
                     </select>
                   </div>
                   <div>
@@ -1039,6 +1065,15 @@ export default function SlideshowWorkbenchPage() {
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
               <div className="flex items-center justify-between text-xs text-slate-600">
                 <span className="flex items-center gap-1.5">
+                  <Globe className="h-3.5 w-3.5 text-indigo-600" />
+                  投放平台与语言
+                </span>
+                <span className="font-semibold text-slate-900">
+                  {platform === "tiktok" ? `TikTok · ${language}` : "抖音/小红书 · 中文"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span className="flex items-center gap-1.5">
                   <Images className="h-3.5 w-3.5 text-indigo-600" />
                   生成卡片 & 时长
                 </span>
@@ -1051,7 +1086,9 @@ export default function SlideshowWorkbenchPage() {
                   <Clock className="h-3.5 w-3.5 text-emerald-600" />
                   视频合成方式
                 </span>
-                <span className="font-semibold text-emerald-700">本地 FFmpeg 免费直出</span>
+                <span className="font-semibold text-emerald-700">
+                  {composeEngine === "hyperframes" ? "精致动效卡片" : "极速轻量轮播"}
+                </span>
               </div>
 
               {error && (
@@ -1068,7 +1105,7 @@ export default function SlideshowWorkbenchPage() {
                 {submitting ? "正在创建图文视频任务..." : "立即生成图文视频"}
               </button>
               <p className="text-[11px] leading-relaxed text-slate-400 text-center">
-                全程不调用任何视频生成模型 · 支持在任务详情页单张微调重画并重新合成
+                支持在任务详情页单张微调重画并重新合成成片
               </p>
             </div>
 

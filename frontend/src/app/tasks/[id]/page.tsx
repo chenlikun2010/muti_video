@@ -68,7 +68,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
     setBusy(true);
     try {
       await api.reassembleTask(taskId, "hyperframes");
-      setMsg("已提交 HyperFrames 动效重新合成（混排 AI 动态视频 + 锁品动效 + FFmpeg 质检，¥0 API 费用），请稍候约 30 秒自动刷新！");
+      setMsg("已提交重新合成任务（含动效包装与自动化成片质检），请稍候约 30 秒自动刷新！");
       await load();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "重新合成失败");
@@ -129,7 +129,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
               >
                 <Sparkles className="h-4 w-4" />
-                HyperFrames 重新合成 (¥0)
+                重新合成成片
               </button>
               <a
                 href={`${API_BASE}/api/tasks/${task.id}/download`}
@@ -195,7 +195,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
                 String(vc.compose_engine || "hyperframes") === "hyperframes";
               return isHfTask ? (
                 <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-700">
-                  成片渲染引擎：HyperFrames (HTML/GSAP 动效总装) + FFmpeg 物理质检
+                  成片包装：精致动效合成 + 自动成片质检
                 </span>
               ) : null;
             })()}
@@ -208,11 +208,11 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
               (task.render_strategy === "hyperframes_ecom" || task.render_strategy === "slideshow_only") &&
               String(vc.compose_engine || "hyperframes") === "hyperframes";
             const aiVideoLabel = vp.startsWith("gflow")
-              ? "Google Flow (Veo) AI 动态"
+              ? "AI 动态画面（原生声画）"
               : vp.startsWith("minimax")
-                ? "MiniMax 海螺 AI 动态"
-                : "Omni Flash AI 动态";
-            const staticLabel = isHfTask ? "HyperFrames 锁品动效 (¥0 · 零变形)" : "FFmpeg 静态运镜 (¥0)";
+                ? "AI 动态画面"
+                : "AI 动态画面";
+            const staticLabel = isHfTask ? "锁品动效卡片（零变形）" : "轻量动效运镜";
             return (
               <div key={shot.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -363,7 +363,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
             return (
               <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900">FFmpeg 自动化物理质检</h2>
+                  <h2 className="text-sm font-semibold text-slate-900">成片自动质检报告</h2>
                   <span
                     className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                       qc.passed ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"
@@ -374,7 +374,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
                 </div>
                 <div className="flex flex-wrap gap-1.5 text-[11px]">
                   <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700">
-                    渲染引擎：{qc.engine_used === "hyperframes" ? "HyperFrames (HTML/GSAP)" : "FFmpeg"}
+                    合成模式：{qc.engine_used === "hyperframes" ? "精致动效包装" : "轻量快速合成"}
                   </span>
                   {qc.stream_info?.width ? (
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">
@@ -383,7 +383,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
                   ) : null}
                   {typeof qc.integrated_lufs === "number" ? (
                     <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">
-                      响度 {qc.integrated_lufs.toFixed(1)} LUFS
+                      音量响度 {qc.integrated_lufs.toFixed(1)} dB
                     </span>
                   ) : null}
                   {qc.hyperframes?.lint ? (
@@ -401,11 +401,11 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
                 )}
                 {qc.contact_sheet_url && (
                   <div className="pt-1 space-y-1.5">
-                    <div className="text-[11px] font-medium text-slate-500">FFmpeg 抽帧总览接触表（Contact Sheet）</div>
+                    <div className="text-[11px] font-medium text-slate-500">成片抽帧预览总览图</div>
                     <a href={mediaUrl(qc.contact_sheet_url)} target="_blank" rel="noreferrer">
                       <img
                         src={mediaUrl(qc.contact_sheet_url)}
-                        alt="FFmpeg QC Contact Sheet"
+                        alt="成片抽帧预览总览图"
                         className="w-full rounded-xl border border-slate-200 hover:opacity-95 transition"
                       />
                     </a>

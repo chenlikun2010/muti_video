@@ -203,7 +203,7 @@ export default function DramaStudioPage() {
             产品剧情短剧创作台
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            全程 Google Flow omni-1.2-flash 原生视频 + 自带声音（不使用第三方配音、不叠加多余 BGM/音效）× 人物定妆锁脸 × 视觉 DNA 锁品
+            全程原生音画同步视频（人物口型自然对白）× 人物定妆锁脸 × 商品外观锁定
           </p>
         </div>
         <button
@@ -452,19 +452,19 @@ export default function DramaStudioPage() {
                   className="w-full rounded-lg border border-emerald-300 bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-900"
                 >
                   <option value="gflow_first">
-                    Google Flow 免费积分优先（gflow-cli · 积分耗尽自动回退 MiniMax{envDefaultProvider === "gflow_first" ? " · 当前 .env 默认" : ""}）
+                    原生声画通道优先（智能兜底{envDefaultProvider === "gflow_first" ? " · 默认" : ""}）
                   </option>
                   <option value="gflow_only">
-                    仅使用 Google Flow 免费积分（gflow-cli · $0 API 费，串行防风控{envDefaultProvider === "gflow_only" ? " · 当前 .env 默认" : ""}）
+                    纯原生声画经济通道（{envDefaultProvider === "gflow_only" ? "默认" : "零额外配音费"}）
                   </option>
                   <option value="minimax_only">
-                    仅使用 MiniMax 海螺（Hailuo 2.3/02 · 不消耗 Google 额度{envDefaultProvider === "minimax_only" ? " · 当前 .env 默认" : ""}）
+                    标准动态视频通道（配独立多角色配音{envDefaultProvider === "minimax_only" ? " · 默认" : ""}）
                   </option>
                   <option value="gemini_omni">
-                    Google Gemini Omni 1.2 Flash（原生人声 0ms 对口型{envDefaultProvider === "gemini_omni" ? " · 当前 .env 默认" : ""}）
+                    高清原生对口型通道（{envDefaultProvider === "gemini_omni" ? "默认" : "原生人声"}）
                   </option>
                   <option value="minimax_first">
-                    MiniMax 海螺优先（Hailuo 2.3/02，无额度自动回退 Omni 1.2 Flash{envDefaultProvider === "minimax_first" ? " · 当前 .env 默认" : ""}）
+                    标准动态优先（自动兜底原生声画{envDefaultProvider === "minimax_first" ? " · 默认" : ""}）
                   </option>
                 </select>
                 {videoProvider.startsWith("gflow") && (
@@ -476,8 +476,8 @@ export default function DramaStudioPage() {
                     }`}
                   >
                     {gflowStatus.auth_ok
-                      ? "✓ 已检测到 Google Flow 登录会话：短剧全镜默认直连 Flow omni-1.2-flash（原生中文人声 0ms 对口型 + 首尾帧连贯演绎，$0 API 费）"
-                      : "⚠ 尚未登录 Google Flow：请在终端先执行一次 backend/.venv/bin/gflow auth login --browser chrome"}
+                      ? "✓ 原生声画视频通道已就绪：短剧将自动生成带原生人声与自然口型的连贯动态画面"
+                      : "⚠ 原生声画通道暂未就绪，请联系管理员检查服务状态"}
                   </div>
                 )}
               </div>
@@ -485,22 +485,22 @@ export default function DramaStudioPage() {
               {videoProvider === "gemini_omni" || videoProvider.startsWith("gflow") ? (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-3 py-2.5 text-xs text-emerald-900">
                   <span className="leading-relaxed">
-                    🎙️ 已锁定 <b>Google Flow `omni-1.2-flash` 原生视频 + 自带声音</b>：所有出镜对白与旁白均由视频模型直接随画面原生发声（0ms 对口型），<b>完全不调用第三方 TTS 配音，不叠加多余 BGM/音效</b>，彻底杜绝声音与画面错乱。
+                    已启用 <b>原生声画同步模式</b>：所有出镜对白与旁白均随画面原生发声（口型自然同步），不叠加多余配音或杂音，声音与画面高度一致。
                   </span>
                 </div>
               ) : (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    多角色配音引擎（MiniMax 视频为无声画面，需选配音合成对白）
+                    多角色配音方案（无声动态画面自动合成角色对白）
                   </label>
                   <select
                     value={ttsEngine}
                     onChange={(e) => setTtsEngine(e.target.value as "minimax_tts" | "gemini_tts" | "edge_tts")}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                   >
-                    <option value="minimax_tts">MiniMax 海螺 Speech 2.6（推荐·原生音高语速，没额度自动回退 Google）</option>
-                    <option value="gemini_tts">Gemini 3.8 Flash-Lite TTS（约 ¥0.01/10秒带情绪演技）</option>
-                    <option value="edge_tts">Edge-TTS 免费多音色（¥0 零成本）</option>
+                    <option value="minimax_tts">自然戏剧声线（推荐 · 音色丰富）</option>
+                    <option value="gemini_tts">细腻情感声线</option>
+                    <option value="edge_tts">轻量多音色（经济零费）</option>
                   </select>
                 </div>
               )}
@@ -523,21 +523,21 @@ export default function DramaStudioPage() {
                     onChange={(e) => setBgmMode(e.target.value as "mood_auto" | "single_track" | "none")}
                     className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs"
                   >
-                    <option value="none">不加额外背景音乐（推荐 · 仅保留 Flow Omni 原声，防串音）</option>
+                    <option value="none">不加额外背景音乐（推荐 · 仅保留原生人声，防串音）</option>
                     <option value="mood_auto">按幕情绪自动切歌 + 人声自动闪避（可选）</option>
                     <option value="single_track">全片单曲循环 + 人声闪避（可选）</option>
                   </select>
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    额外剪辑音效（默认关闭，仅用 Flow Omni 原生声音）
+                    额外剪辑音效（默认关闭，仅保留原生声音）
                   </label>
                   <select
                     value={sfxPreset}
                     onChange={(e) => setSfxPreset(e.target.value as "auto" | "subtle" | "punchy" | "none")}
                     className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs"
                   >
-                    <option value="none">不加额外剪辑音效（推荐 · 仅保留 Flow Omni 原生声音）</option>
+                    <option value="none">不加额外剪辑音效（推荐 · 仅保留原生声音）</option>
                     <option value="auto">智能卡点（转场呼啸 + 卖点叮咚 + 促单气泡）</option>
                     <option value="subtle">轻柔转场（仅镜间轻呼啸 Whoosh）</option>
                     <option value="punchy">高燃强卡点（开场冲击 Hit + 转场 + 卖点叮咚）</option>
@@ -579,7 +579,7 @@ export default function DramaStudioPage() {
                   onChange={(e) => setRenderStrategy(e.target.value as "hybrid" | "all_ai")}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                 >
-                  <option value="all_ai">全镜 AI 动态演绎 · Flow Omni 1.2 Flash（推荐·场景连贯零静镜割裂）</option>
+                  <option value="all_ai">全镜 AI 动态演绎（推荐 · 场景连贯自然）</option>
                   <option value="hybrid">混剪降本档（仅纯静物空镜用静态运镜，表演镜仍走 AI 动态）</option>
                 </select>
               </div>

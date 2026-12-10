@@ -448,8 +448,8 @@ export default function ClientsKnowledgePage() {
               onChange={(e) => setNewKbProvider(e.target.value as "builtin_mysql" | "weknora")}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             >
-              <option value="builtin_mysql">内置 MySQL 知识库（零 Docker 即用）</option>
-              <option value="weknora">WeKnora 无头引擎（需配置 Docker）</option>
+              <option value="builtin_mysql">内置知识库（开箱即用）</option>
+              <option value="weknora">高级外部知识库引擎</option>
             </select>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -498,7 +498,7 @@ export default function ClientsKnowledgePage() {
                     <div className="flex items-center justify-between gap-2">
                       <span title={c.name} className="min-w-0 text-sm font-semibold text-slate-900 break-words">{c.name}</span>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                        {c.kb_provider === "weknora" ? "WeKnora" : "MySQL"}
+                        {c.kb_provider === "weknora" ? "高级知识库" : "内置知识库"}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 mt-2 flex flex-wrap items-center justify-between gap-1">

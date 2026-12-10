@@ -6,7 +6,7 @@ const STATUS_MAP: Record<string, { label: string; cls: string }> = {
   KEYFRAME_GEN: { label: "配音与锁首尾帧", cls: "bg-indigo-100 text-indigo-700" },
   WAIT_REVIEW: { label: "卡点B: 待审帧放行", cls: "bg-amber-100 text-amber-800 ring-1 ring-amber-300" },
   VIDEO_GEN: { label: "生成视频片段", cls: "bg-purple-100 text-purple-700" },
-  POST_PROCESS: { label: "FFmpeg 总装中", cls: "bg-cyan-100 text-cyan-700" },
+  POST_PROCESS: { label: "成片合成中", cls: "bg-cyan-100 text-cyan-700" },
   COMPLETED: { label: "已成片", cls: "bg-emerald-100 text-emerald-700" },
   FAILED: { label: "执行失败", cls: "bg-rose-100 text-rose-700" },
   CANCELLED: { label: "已结束", cls: "bg-slate-200 text-slate-600" },

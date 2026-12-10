@@ -472,7 +472,7 @@ export default function CreateVideoPage() {
                   })}
                 </div>
                 <div className="text-[11px] text-indigo-800/85">
-                  AI 分镜台词、Google Flow 原生人声、MiniMax Speech 2.6（自动启用对应语种增强）、Gemini TTS 与 Edge-TTS 免费音色均自动切换为所选目标语种。
+                  AI 分镜台词、原生人声口播、多语种配音与视频字幕均自动切换为所选目标语种。
                 </div>
               </div>
             )}
@@ -499,7 +499,7 @@ export default function CreateVideoPage() {
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    锁定唯一女主播定妆照：第 1 & 末镜中景自然手持产品出镜，中间快切纯手部锁品使用特写，统一 MiniMax 高清女声口播 + HyperFrames 混排。
+                    锁定唯一女主播定妆照：第 1 & 末镜中景自然手持产品出镜，中间快切纯手部锁品使用特写，统一高清女声口播与动效混排。
                   </div>
                 </button>
                 <button
@@ -513,7 +513,7 @@ export default function CreateVideoPage() {
                 >
                   <div className="font-semibold text-xs text-slate-900">纯商品实拍展示（无人物出镜）</div>
                   <div className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                    全片聚焦商品多角度细节与使用特写，搭配 HyperFrames 动效卖点卡与画外音口播，极致稳妥零人物干扰。
+                    全片聚焦商品多角度细节与使用特写，搭配动效卖点卡与画外音口播，极致稳妥零人物干扰。
                   </div>
                 </button>
               </div>
@@ -629,10 +629,10 @@ export default function CreateVideoPage() {
                         }
                         className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800"
                       >
-                        <option value="gflow_first">Google Flow 免费积分优先 (gflow-cli)</option>
-                        <option value="gflow_only">仅 Google Flow 免费积分</option>
-                        <option value="minimax_only">MiniMax 海螺视频</option>
-                        <option value="gemini_omni">Gemini Omni 1.2 Flash</option>
+                        <option value="gflow_first">原生声画通道优先（智能兜底）</option>
+                        <option value="gflow_only">纯原生声画经济通道</option>
+                        <option value="minimax_only">标准动态视频通道</option>
+                        <option value="gemini_omni">高清原生对口型通道</option>
                       </select>
                     )}
                   </div>
@@ -641,7 +641,7 @@ export default function CreateVideoPage() {
                 {arollAiVideo && (
                   <div className="pt-2 border-t border-rose-200/70 space-y-2">
                     <div className="text-[11px] font-semibold text-rose-950">
-                      女主播口播音频方案（优先 Veo 原生人声，也可切换后期统一配音 + 曲库 BGM 合成）
+                      女主播口播音频方案（优先原生人声口播，也可切换后期统一配音 + 曲库配乐合成）
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <button
@@ -655,14 +655,14 @@ export default function CreateVideoPage() {
                       >
                         <div className="flex items-center justify-between gap-1">
                           <span className="text-xs font-semibold text-slate-900">
-                            Veo 原生人声口播（优先推荐）
+                            原生人声口播（优先推荐）
                           </span>
                           <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-700">
                             0ms 对口型
                           </span>
                         </div>
                         <div className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-                          A-Roll 镜头优先由 Veo 直接生成原生中文人声与自然口型（触发审核自动静默兜底补配音），B-Roll 特写自动衔接画外音并混入曲库 BGM。
+                          主播镜优先直接生成原生人声与自然口型（异常时自动兜底补配音），产品特写自动衔接画外音并混入曲库背景音。
                         </div>
                       </button>
                       <button
@@ -683,7 +683,7 @@ export default function CreateVideoPage() {
                           </span>
                         </div>
                         <div className="text-[10px] text-slate-500 mt-0.5 leading-snug">
-                          Veo 仅生成纯静音自然画面（零音频过滤拦截），全片 4 镜统一由下方选定配音引擎（MiniMax / Gemini / Edge-TTS）+ 曲库 BGM 合成。
+                          动态画面保持静音拍摄，全片 4 镜统一由选定配音声线 + 曲库背景音乐合成，音色完全一致。
                         </div>
                       </button>
                     </div>
@@ -978,7 +978,7 @@ export default function CreateVideoPage() {
                   <option value="">不关联客户知识库（独立创作）</option>
                   {clients.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.code} · {c.kb_provider === "weknora" ? "WeKnora" : "MySQL"})
+                      {c.name} ({c.code} · {c.kb_provider === "weknora" ? "高级知识库" : "内置知识库"})
                     </option>
                   ))}
                 </select>
@@ -1083,7 +1083,7 @@ export default function CreateVideoPage() {
             <h2 className="text-sm font-semibold text-slate-900">4. 成本优化与后期总装配置</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">渲染档位（产品一致性优先推荐 HyperFrames）</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">成片制作档位（商品外观一致性优先推荐锁品动效）</label>
                 <select
                   value={renderStrategy}
                   onChange={(e) =>
@@ -1092,7 +1092,7 @@ export default function CreateVideoPage() {
                   className="w-full rounded-lg border border-indigo-300 bg-indigo-50/50 px-3 py-2 text-xs font-semibold text-indigo-950"
                 >
                   <option value="hyperframes_ecom">
-                    HyperFrames 100% 锁品动效档（默认推荐 · 0 变形 · ¥0 视频费 + FFmpeg 质检）
+                    100% 锁品动效档（默认推荐 · 商品零变形 · 高性价比）
                   </option>
                   <option value="hybrid">极速省钱混剪档（1 镜 AI 视频 + 静镜）</option>
                   <option value="all_ai">全 AI 动态档（首尾帧复用）</option>
@@ -1138,14 +1138,14 @@ export default function CreateVideoPage() {
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-semibold text-emerald-950">
-                    HyperFrames 100% 产品外观锁定动效 + FFmpeg 自动物理质检（彻底消除视频扩散变形）
+                    100% 产品外观锁定动效 + 自动成片质检（杜绝商品变形跑品）
                   </div>
                   <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                    {hyperframesReady ? "HyperFrames 本地 CLI 已就绪" : "FFmpeg 自动兜底"}
+                    {hyperframesReady ? "动效包装服务已就绪" : "轻量合成模式"}
                   </span>
                 </div>
                 <p className="text-[11px] leading-relaxed text-emerald-800/90">
-                  先通过多图锁品图生图（优先 CLIProxy）锁定每一镜的真实商品外观，再用 HyperFrames (HTML/CSS + GSAP) 渲染丝滑推拉运镜、毛玻璃卖点动效与进度条，并叠加高清口播配音 + 动态 BGM/SFX，最后自动跑 FFmpeg 6 项质检并出抽帧总览表。
+                  先通过多图参考锁定每一镜的真实商品外观，再渲染丝滑推拉运镜、毛玻璃卖点卡片与进度条，叠加高清口播配音与背景音乐，最后自动执行成片质检。
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
@@ -1155,8 +1155,8 @@ export default function CreateVideoPage() {
                       onChange={(e) => setHfEngine(e.target.value as "hyperframes" | "ffmpeg")}
                       className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs"
                     >
-                      <option value="hyperframes">HyperFrames 动效（推荐）</option>
-                      <option value="ffmpeg">FFmpeg 极速直出</option>
+                      <option value="hyperframes">精致动效卡片（推荐）</option>
+                      <option value="ffmpeg">极速轻量直出</option>
                     </select>
                   </div>
                   <div>
@@ -1220,9 +1220,9 @@ export default function CreateVideoPage() {
                       }}
                       className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-800"
                     >
-                      <option value="minimax_tts">MiniMax 海螺 Speech 2.6（支持多语种 language_boost）</option>
-                      <option value="gemini_tts">Google Gemini 3.8 Flash-Lite TTS（多语种自然声线）</option>
-                      <option value="edge_tts">Edge-TTS 免费多语种音色（¥0 · 覆盖英/韩/日/德/马来等）</option>
+                      <option value="minimax_tts">自然带货声线（多语种推荐）</option>
+                      <option value="gemini_tts">细腻情感声线（多语种）</option>
+                      <option value="edge_tts">轻量多语种声线（经济零费）</option>
                     </select>
                   </div>
                   <div>
@@ -1275,19 +1275,19 @@ export default function CreateVideoPage() {
                   className="w-full rounded-lg border border-emerald-300 bg-emerald-50/60 px-3 py-2 text-xs font-medium text-emerald-900"
                 >
                   <option value="gflow_first">
-                    Google Flow 免费积分优先（gflow-cli · 积分耗尽自动回退 MiniMax{envDefaultProvider === "gflow_first" ? " · 当前 .env 默认" : ""}）
+                    原生声画通道优先（智能兜底{envDefaultProvider === "gflow_first" ? " · 默认" : ""}）
                   </option>
                   <option value="gflow_only">
-                    仅使用 Google Flow 免费积分（gflow-cli · $0 API 费，串行防风控{envDefaultProvider === "gflow_only" ? " · 当前 .env 默认" : ""}）
+                    纯原生声画经济通道（{envDefaultProvider === "gflow_only" ? "默认" : "高性价比"}）
                   </option>
                   <option value="minimax_only">
-                    仅使用 MiniMax 海螺（Hailuo 2.3/02 · 不消耗 Google 额度{envDefaultProvider === "minimax_only" ? " · 当前 .env 默认" : ""}）
+                    标准动态视频通道（{envDefaultProvider === "minimax_only" ? "默认" : "稳定出片"}）
                   </option>
                   <option value="gemini_omni">
-                    Google Gemini Omni 1.2 Flash（原生人声 0ms 对口型{envDefaultProvider === "gemini_omni" ? " · 当前 .env 默认" : ""}）
+                    高清原生对口型通道（{envDefaultProvider === "gemini_omni" ? "默认" : "原生人声"}）
                   </option>
                   <option value="minimax_first">
-                    MiniMax 海螺优先（Hailuo 2.3/02，无额度自动回退 Omni 1.2 Flash{envDefaultProvider === "minimax_first" ? " · 当前 .env 默认" : ""}）
+                    标准动态优先（自动兜底原生声画{envDefaultProvider === "minimax_first" ? " · 默认" : ""}）
                   </option>
                 </select>
                 {videoProvider.startsWith("gflow") && (

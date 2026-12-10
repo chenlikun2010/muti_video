@@ -153,7 +153,7 @@ export default function BgmLibraryPage() {
     tag;
 
   const sourceLabel = (src: string) => {
-    if (src === "lyria_ai") return "MiniMax / Lyria AI原创";
+    if (src === "lyria_ai") return "AI 原创配乐";
     if (src === "sfx_builtin") return "内置免费 SFX";
     if (src === "sfx_upload") return "导入免版权 SFX";
     if (src === "user_upload") return "本地免版权 BGM";
@@ -168,8 +168,8 @@ export default function BgmLibraryPage() {
           BGM 情绪曲库 & 免版权 YouTube / Mixkit 音效素材中心
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          支持批量拖拽导入 YouTube Audio Library 免费纯音乐与 Mixkit 商用音效（¥0）+ MiniMax Music 2.5 AI 原创作曲；
-          成片混音自动按 EBU R128 测算人声响度差，动态锁定 BGM 于人声下方 -24 dB 绝不抢台词
+          支持批量拖拽导入免版权纯音乐与商用音效，并支持 AI 原创作曲；
+          成片混音时自动平衡人声与背景音量，柔和避让绝不抢台词
         </p>
       </div>
 
@@ -302,7 +302,7 @@ export default function BgmLibraryPage() {
         <form onSubmit={handleGenerateAiBgm} className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-5 space-y-3">
           <div className="font-semibold text-sm text-indigo-900 flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-indigo-600" />
-            MiniMax Music 2.5 / AI 原创纯音乐生成（生成一次，永久免费复用）
+            AI 原创纯音乐生成（生成一次，永久免费复用）
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input
@@ -330,7 +330,7 @@ export default function BgmLibraryPage() {
             rows={3}
             value={genPrompt}
             onChange={(e) => setGenPrompt(e.target.value)}
-            placeholder="留空则自动使用对应情绪的专业纯音乐编曲提示词（No vocals，当前默认走 MiniMax Music 2.5）"
+            placeholder="留空则自动按所选氛围生成纯音乐（无歌词人声）"
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
           />
           <button

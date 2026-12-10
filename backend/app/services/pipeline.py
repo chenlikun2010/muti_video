@@ -201,8 +201,22 @@ async def run_scripting_stage(db: AsyncSession, task: VideoTask, provider: GenAI
     }
     if is_slideshow:
         v_style = style_hints.get(str(vc.get("visual_style") or "cream_minimal"), style_hints["cream_minimal"])
+        from app.services.language_catalog import get_language_spec
+
+        slide_lang = get_language_spec(task.language, platform=task.platform)
+        if task.platform == "tiktok" or not slide_lang.code.startswith("zh"):
+            market_rule = (
+                f"目标投放平台为海外 TikTok Shop（目标语种：{slide_lang.label} / {slide_lang.code}）。"
+                f"所有场景布景必须贴合海外本土生活与商业摄影审美，画面描述中严禁出现任何中文文字、中文包装贴纸或国内平台水印；"
+                f"每张卡片的 narration_text 必须 100% 使用地道自然的 {slide_lang.english_name}（{slide_lang.native_name}）撰写精炼卖点短标题，严禁出现任何中文字符。"
+            )
+        else:
+            market_rule = (
+                "目标投放平台为国内抖音/小红书，画面与卖点文案贴合国内种草与电商带货场景，narration_text 使用精炼中文卖点短标题。"
+            )
         system_prompt = (
-            f"请围绕商品卖点策划一组高颜值【图文轮播介绍卡片】（零视频生成模型，纯靠高清图生图卖点展示 + 舒缓背景音乐转化）。"
+            f"请围绕商品卖点策划一组高颜值【图文轮播介绍卡片】（纯靠高清图生图卖点展示 + 舒缓背景音乐转化）。"
+            f"{market_rule}"
             f"整体统一视觉风格：{v_style}。每张图展示不同角度/场景/核心卖点（封面吸睛、核心功能特写、细节材质、真实使用场景、开箱促单定格）。"
         )
         shot_count = max(3, min(10, int(vc.get("slide_count") or 5)))
@@ -931,7 +945,7 @@ async def run_post_process_stage(db: AsyncSession, task: VideoTask) -> None:
                 ]
                 try:
                     task.progress_pct = 88
-                    task.progress_message = "正在通过 HyperFrames (HTML/GSAP) 渲染动效图文视频..."
+                    task.progress_message = "正在渲染动效图文视频..."
                     await db.commit()
                     duration, hf_meta = await assemble_slideshow_with_hyperframes(
                         slides=slides_payload,
@@ -983,7 +997,7 @@ async def run_post_process_stage(db: AsyncSession, task: VideoTask) -> None:
         from app.services.media_qc_service import run_ffmpeg_video_qc
 
         task.progress_pct = 95
-        task.progress_message = "成片已渲染，正在执行 FFmpeg 物理质检与抽帧核验..."
+        task.progress_message = "成片已渲染，正在执行自动化成片质检与抽帧核验..."
         await db.commit()
         qc = await asyncio.to_thread(run_ffmpeg_video_qc, out_abs, out_abs.parent)
         sheet_rel_url: str | None = None

@@ -54,7 +54,7 @@ export default function BatchCenterPage() {
       fd.append("budget_cap_usd", budgetCapUsd || "10");
 
       const created = await api.importBatch(fd);
-      setMsg(`导入成功！批次 #${created.id} 共创建 ${created.total_tasks} 条视频任务，已进入 MySQL 异步队列。`);
+      setMsg(`导入成功！批次 #${created.id} 共创建 ${created.total_tasks} 条视频任务，已进入后台制作队列。`);
       setSheetFile(null);
       setZipFile(null);
       load();

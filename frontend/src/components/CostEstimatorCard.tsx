@@ -74,8 +74,8 @@ export function CostEstimatorCard({
             <div className="flex justify-between">
               <span>
                 {estimate.ai_video_seconds_per_task === 0
-                  ? "本地 FFmpeg 运镜转场 + 舒缓 BGM"
-                  : "FFmpeg 静态运镜 + 配音 + 字幕"}
+                  ? "智能运镜转场 + 舒缓配乐"
+                  : "智能运镜 + 语音配音 + 字幕"}
               </span>
               <span className="font-semibold text-emerald-600">
                 {estimate.static_seconds_per_task} 秒（¥0 免费）

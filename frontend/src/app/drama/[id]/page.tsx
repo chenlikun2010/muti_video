@@ -143,7 +143,7 @@ export default function DramaWorkbenchPage({ params }: { params: Promise<{ id: s
     setNotice("");
     try {
       await api.approveTask(taskId);
-      setNotice("卡点 B 审核放行！正在调用 Omni Flash 1.2 + FFmpeg 三轨混音总装成片...");
+      setNotice("卡点 B 审核放行！正在生成视频画面并进行三轨混音成片总装...");
       await load();
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "放行失败");
@@ -272,8 +272,8 @@ export default function DramaWorkbenchPage({ params }: { params: Promise<{ id: s
             <div className="text-xs text-slate-500 mt-0.5">
               任务 #{task.id} · 商品：{task.product_name} · 视频与声音：
               {isNativeFlowAudio
-                ? "Google Flow omni-1.2-flash（原生自带声音 · 无第三方配音）"
-                : `MiniMax 海螺 + 第三方配音 (${task.tts_engine})`}{" "}
+                ? "原生音画同步模式（画面自带人声）"
+                : "智能视频 + 多角色配音模式"}{" "}
               · BGM：{task.bgm_mode} · 已消耗 ${Number(task.actual_cost_usd).toFixed(4)}
             </div>
           </div>
@@ -404,12 +404,12 @@ export default function DramaWorkbenchPage({ params }: { params: Promise<{ id: s
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Users className="h-5 w-5 text-indigo-600" />
             {isNativeFlowAudio
-              ? "卡点 A · 角色定妆照与固定场景（锁脸锁景 · Flow Omni 原生自带声音）"
+              ? "卡点 A · 角色定妆照与固定场景（锁脸锁景 · 原生音画模式）"
               : "卡点 A · 角色定妆照、专属声线与固定场景（锁脸锁景核心）"}
           </h2>
           <span className="text-xs text-slate-500">
             {isNativeFlowAudio
-              ? "确认演员面容/服装与场景后放行锁帧；成片声音全部由 Google Flow omni-1.2-flash 原生直出，不使用第三方 TTS"
+              ? "确认演员面容/服装与场景后放行锁帧；成片声音全部由画面原生直出，口型自然同步"
               : "确认演员脸型/服装/音色与场景背景后再放行批量锁帧，后续全部镜头将自动融合这些参考图"}
           </span>
         </div>
@@ -497,7 +497,7 @@ export default function DramaWorkbenchPage({ params }: { params: Promise<{ id: s
                   <div className="rounded-lg bg-emerald-50/70 border border-emerald-200 p-2.5 text-[11px] text-emerald-900">
                     <div className="font-semibold flex items-center gap-1">
                       <Volume2 className="h-3.5 w-3.5 text-emerald-600" />
-                      Flow Omni 视频原生自带声音（不用第三方 TTS）
+                      原生音画模式（画面自带人声，无需外挂配音）
                     </div>
                     <div className="text-emerald-700 mt-0.5">
                       表演声线风格：{ch.voice_style_prompt || "自然真实情绪对白"}
@@ -531,7 +531,7 @@ export default function DramaWorkbenchPage({ params }: { params: Promise<{ id: s
                         className="rounded border border-slate-200 px-1.5 py-1 text-[11px]"
                       >
                         <option value="minimax_tts">海螺 Speech</option>
-                        <option value="gemini_tts">Gemini 3.8</option>
+                        <option value="gemini_tts">细腻情感声线</option>
                         <option value="edge_tts">Edge免费</option>
                       </select>
                       <select
@@ -635,8 +635,8 @@ export default function DramaWorkbenchPage({ params }: { params: Promise<{ id: s
                   onChange={(e) => handleToggleShotMode(shot.id, e.target.value as "ai_video" | "static_ken_burns")}
                   className="rounded-md border border-slate-300 bg-white px-2 py-1 text-xs"
                 >
-                  <option value="ai_video">Omni Flash 动态视频</option>
-                  <option value="static_ken_burns">FFmpeg 省钱静镜 (¥0)</option>
+                  <option value="ai_video">AI 动态视频</option>
+                  <option value="static_ken_burns">轻量静态运镜</option>
                 </select>
               </div>
             </div>

@@ -687,7 +687,7 @@ function SmartEditWorkbenchInner() {
             {/* 视觉包装主题 */}
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                HyperFrames 包装主题（毛玻璃卖点卡 + 主色高亮字幕）
+                视觉包装主题（毛玻璃卖点卡 + 主色高亮字幕）
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {VISUAL_THEMES.map((th) => (
@@ -779,9 +779,9 @@ function SmartEditWorkbenchInner() {
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
                 >
                   <option value="auto">跟随系统默认配音引擎</option>
-                  <option value="edge_tts">免费开源 Edge-TTS（晓晓自然女声）</option>
-                  <option value="minimax_tts">MiniMax 海螺拟真语音</option>
-                  <option value="gemini_tts">Google Gemini 情感语音</option>
+                  <option value="edge_tts">清爽自然女声（经济推荐）</option>
+                  <option value="minimax_tts">高拟真带货语音</option>
+                  <option value="gemini_tts">细腻情感语音</option>
                 </select>
               </div>
             )}
@@ -1055,10 +1055,10 @@ function SmartEditWorkbenchInner() {
                       <div className="flex items-center justify-between text-xs font-bold text-slate-800">
                         <span className="flex items-center gap-1.5">
                           <Volume2 className="h-4 w-4 text-emerald-600" />
-                          FFmpeg 全自动物理质检报告（引擎：{String(activeJob.qc_report_json.compose_engine || "ffmpeg")}）
+                          成片自动质检报告
                         </span>
                         <span className="text-emerald-700">
-                          响度：{String(activeJob.qc_report_json.integrated_lufs ?? "--")} LUFS
+                          音量响度：{String(activeJob.qc_report_json.integrated_lufs ?? "--")} dB
                         </span>
                       </div>
                       <ul className="text-xs text-slate-600 space-y-1">
