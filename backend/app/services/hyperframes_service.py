@@ -585,7 +585,7 @@ def _mux_slideshow_audio_with_ffmpeg(
     if enable_sfx and sfx_by_tag and len(slide_durations) > 1:
         whoosh_p = sfx_by_tag.get("sfx_whoosh") or sfx_by_tag.get("sfx_pop")
         if whoosh_p and whoosh_p.exists():
-            vol = 0.14 if sfx_preset == "subtle" else 0.22
+            vol = 0.06 if sfx_preset == "subtle" else 0.14
             trans_overlap = 0.0 if str(voice_config.get("transition_style") or "fade") == "cut" else 0.45
             acc = 0.0
             for idx in range(len(slide_durations) - 1):
@@ -652,11 +652,11 @@ def _mux_slideshow_audio_with_ffmpeg(
                 f"afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm_bed]"
             )
         else:
+            # 无旁白纯音乐图文：保留原曲自然音色与动态范围，避免单遍动态 loudnorm 造成泵浦变调，确保成片与试听一致
             filter_parts.append(
                 f"[{bgm_idx}:a]atrim=0:{total_duration:.2f},asetpts=PTS-STARTPTS,"
                 f"aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-                f"loudnorm=I=-16:TP=-1.5:LRA=11,"
-                f"afade=t=in:st=0:d=0.8,afade=t=out:st={fade_out_st:.2f}:d=1.4[bgm_bed]"
+                f"afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_st:.2f}:d=1.2[bgm_bed]"
             )
         mix_labels.append("[bgm_bed]")
 
