@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, ShieldCheck, Sparkles, User } from "lucide-react";
+import { Lock, ShieldCheck, Cpu, User, ArrowUpRight, Package, Film } from "lucide-react";
 import { api, setAuthToken } from "@/lib/api";
 
 export default function UnifiedLoginPage() {
   const router = useRouter();
-  const [username, setUsername] = useState("admin");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -43,15 +43,20 @@ export default function UnifiedLoginPage() {
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-sm space-y-6">
+    <div className="mx-auto grid min-h-[85dvh] max-w-5xl items-center gap-10 lg:grid-cols-2 lg:gap-16">
+      <section className="workspace-sidebar hidden self-stretch flex-col justify-between rounded-3xl p-10 text-white lg:flex">
+        <div className="flex items-center gap-3 text-sm font-medium"><Cpu className="h-6 w-6 text-cyan-300" />AI 电商视频工厂</div>
+        <div className="py-16"><p className="mb-5 font-mono text-xs tracking-[0.2em] text-cyan-300">YOUR CREATIVE WORKSPACE</p><h2 className="text-4xl font-semibold leading-tight">让每一件商品，<br />有自己的好内容。</h2><p className="mt-6 max-w-xs text-sm leading-7 text-slate-400">整理产品素材，策划视频故事，管理创作与交付。在一个工作空间里完成。</p></div>
+        <div className="flex items-center gap-5 border-t border-slate-700/70 pt-6 text-xs text-slate-400"><span className="flex items-center gap-2"><Package className="h-4 w-4" />产品素材</span><span className="flex items-center gap-2"><Film className="h-4 w-4" />视频创作</span><ArrowUpRight className="ml-auto h-4 w-4" /></div>
+      </section>
+      <div className="mx-auto w-full max-w-md space-y-6 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-            <Sparkles className="h-5 w-5" />
+            <Cpu className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-lg font-bold text-slate-900">统一登录 · AI 电商视频工厂</h1>
-            <p className="text-xs text-slate-500">一次登录访问全部视频工作台、美区风控与客户知识库</p>
+            <h1 className="text-xl font-semibold text-slate-900">登录工作空间</h1>
+            <p className="mt-1 text-xs text-slate-500">使用你的账号，继续视频创作。</p>
           </div>
         </div>
 
@@ -63,10 +68,12 @@ export default function UnifiedLoginPage() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">账号</label>
+            <label htmlFor="login-username" className="block text-xs font-medium text-slate-700 mb-2">账号</label>
             <div className="relative">
               <User className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
               <input
+                id="login-username"
+                autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -77,10 +84,12 @@ export default function UnifiedLoginPage() {
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">密码</label>
+            <label htmlFor="login-password" className="block text-xs font-medium text-slate-700 mb-2">密码</label>
             <div className="relative">
               <Lock className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
               <input
+                id="login-password"
+                autoComplete="current-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -96,17 +105,16 @@ export default function UnifiedLoginPage() {
             disabled={loading}
             className="w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 transition"
           >
-            {loading ? "正在验证..." : "登录统一工作台"}
+            {loading ? "正在验证..." : "进入工作空间"}
           </button>
         </form>
 
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-[11px] text-slate-600 space-y-1">
           <div className="font-semibold text-slate-800 flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            多租户与 WeKnora 无头单点登录说明
+            专属工作空间
           </div>
-          <p>默认本地初始化管理员账号：<code className="bg-white px-1 rounded">admin</code> / <code className="bg-white px-1 rounded">admin123</code>。</p>
-          <p>客户专属账号登录后自动隔离到自身知识库与店铺，底层 WeKnora 由后端无头代理，无需二次登录。</p>
+          <p>产品素材、品牌知识与视频任务归属于你的账号。需要开通账号，请联系管理员。</p>
         </div>
       </div>
     </div>

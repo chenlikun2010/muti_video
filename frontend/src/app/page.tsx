@@ -174,9 +174,9 @@ export default function DashboardPage() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">电商 AI 视频生产总览</h1>
+          <h1 className="text-2xl font-bold text-slate-900">视频生产总览</h1>
           <p className="text-sm text-slate-500 mt-1">
-            CLIProxy 优先剧本与多图锁品 + HyperFrames 零变形动效渲染 + Google Flow / MiniMax + FFmpeg 全自动物理质检
+            从商品资料到交付成片，跟进每一项创作任务。
           </p>
         </div>
         <div className="flex items-center gap-2.5">

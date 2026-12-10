@@ -14,6 +14,9 @@ import {
   LogIn,
   LogOut,
   Music,
+  Menu,
+  X,
+  Cpu,
   PlusSquare,
   Scissors,
   ShieldCheck,
@@ -23,15 +26,15 @@ import { api, AuthUser, clearAuthToken, DashboardSummary } from "@/lib/api";
 
 const NAV_ITEMS = [
   { href: "/", label: "总览看板", icon: LayoutDashboard },
-  { href: "/clients", label: "客户与风控知识库", icon: BookOpen },
+  { href: "/clients", label: "客户与产品", icon: BookOpen },
   { href: "/smart-edit", label: "智能视频剪辑", icon: Scissors },
-  { href: "/agent", label: "Skill 视频 Agent", icon: Bot },
+  { href: "/agent", label: "AI 创作助手", icon: Bot },
   { href: "/drama", label: "产品剧情短剧", icon: Clapperboard },
   { href: "/create", label: "单品视频创作", icon: PlusSquare },
   { href: "/slideshow", label: "图文视频工坊", icon: Images },
   { href: "/batch", label: "批量导入中心", icon: FileSpreadsheet },
-  { href: "/review", label: "人工审帧防火墙", icon: ShieldCheck, badgeKey: "review" as const },
-  { href: "/bgm", label: "BGM 情绪曲库", icon: Music },
+  { href: "/review", label: "审片工作台", icon: ShieldCheck, badgeKey: "review" as const },
+  { href: "/bgm", label: "音乐与音效", icon: Music },
   { href: "/library", label: "成片库与模板", icon: Film },
 ];
 
@@ -39,6 +42,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -74,30 +78,34 @@ export function Sidebar() {
   const st = summary?.system_status;
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col bg-slate-950 text-slate-200 border-r border-slate-800 min-h-screen">
-      <div className="flex items-center gap-3 px-5 py-5 border-b border-slate-800">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
-          <Sparkles className="h-5 w-5" />
+    <aside className="workspace-sidebar flex w-full shrink-0 flex-col border-b border-slate-800 bg-slate-950 text-slate-200 md:sticky md:top-0 md:h-[100dvh] md:w-60 md:border-b-0 md:border-r">
+      <div className="flex items-center gap-3 px-5 py-5">
+        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-700/50 bg-cyan-950 text-cyan-300">
+          <Cpu className="h-5 w-5" />
         </div>
         <div>
-          <div className="text-sm font-bold text-white leading-tight">AI 电商视频工厂</div>
-          <div className="text-[11px] text-slate-400">抖音 · TikTok 极速低成本版</div>
+          <div className="text-sm font-semibold text-white leading-tight">AI 电商视频工厂</div>
+          <div className="mt-1 font-mono text-[10px] tracking-[0.16em] text-slate-500">VIDEO WORKSPACE</div>
         </div>
+        <button type="button" aria-label={menuOpen ? "收起导航" : "展开导航"} aria-expanded={menuOpen} aria-controls="workspace-nav" onClick={() => setMenuOpen(!menuOpen)} className="ml-auto rounded-lg p-2 text-slate-300 hover:bg-slate-800 md:hidden">{menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}</button>
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-1">
-        {NAV_ITEMS.map((item) => {
+      <nav id="workspace-nav" aria-label="工作台导航" className={`${menuOpen ? "block" : "hidden"} min-h-0 flex-1 overflow-y-auto px-3 pb-4 md:block`}>
+        {NAV_ITEMS.map((item, index) => {
           const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
           const Icon = item.icon;
           const reviewCount = item.badgeKey === "review" ? summary?.waiting_review_tasks || 0 : 0;
           return (
+            <div key={item.href}>
+            {(index === 0 || index === 2 || index === 8) && <div className="px-3 pb-2 pt-5 text-[10px] font-medium tracking-widest text-slate-500">{index === 0 ? "工作空间" : index === 2 ? "内容创作" : "内容管理"}</div>}
             <Link
-              key={item.href}
               href={item.href}
-              className={`flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+              onClick={() => setMenuOpen(false)}
+              aria-current={active ? "page" : undefined}
+              className={`mb-1 flex items-center justify-between rounded-lg border px-3 py-2.5 text-[13px] font-medium transition-colors ${
                 active
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                  ? "border-cyan-800/60 bg-cyan-950/70 text-cyan-200"
+                  : "border-transparent text-slate-400 hover:bg-slate-900 hover:text-slate-100"
               }`}
             >
               <span className="flex items-center gap-2.5">
@@ -110,17 +118,18 @@ export function Sidebar() {
                 </span>
               )}
             </Link>
+            </div>
           );
         })}
       </nav>
 
-      <div className="mx-3 mb-2 rounded-xl bg-slate-900 p-3 text-xs border border-slate-800">
+      <div className={`${menuOpen ? "block" : "hidden"} mx-3 mb-3 rounded-xl bg-slate-900/60 p-3 text-xs border border-slate-800 md:block`}>
         {currentUser ? (
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="font-semibold text-white truncate">{currentUser.display_name}</div>
               <div className="text-[10px] text-slate-400">
-                {currentUser.role === "admin" ? "统一管理员" : `客户隔离 #${currentUser.client_id ?? "-"}`}
+                {currentUser.role === "admin" ? "管理员工作空间" : "客户工作空间"}
               </div>
             </div>
             <button
@@ -147,9 +156,9 @@ export function Sidebar() {
         )}
       </div>
 
-      <div className="m-3 mt-0 rounded-xl bg-slate-900 p-3.5 text-xs border border-slate-800 space-y-1.5">
+      <div className="mx-5 mb-5 hidden space-y-2 border-t border-slate-800 pt-4 text-[11px] md:block">
         <div className="font-semibold text-slate-300 flex items-center justify-between">
-          <span>引擎运行状态</span>
+          <span>工作台服务</span>
           <span
             className={`inline-block h-2 w-2 rounded-full ${
               st ? "bg-emerald-400" : "bg-rose-400"
@@ -159,13 +168,13 @@ export function Sidebar() {
         {st ? (
           <>
             <div className="flex justify-between text-slate-400">
-              <span>接入模式</span>
+              <span>生产环境</span>
               <span className="text-slate-200">
                 {st.mock_ai_mode
                   ? "零费演练 Mock"
                   : st.enterprise_mode
-                    ? "Day2 Vertex AI"
-                    : "Day1 AI Studio"}
+                    ? "企业云端"
+                    : "云端协同"}
               </span>
             </div>
             <div className="flex justify-between text-slate-400">
@@ -180,7 +189,7 @@ export function Sidebar() {
             </div>
           </>
         ) : (
-          <div className="text-slate-500">正在连接后端 API (8000)...</div>
+          <div className="text-slate-500">正在连接服务…</div>
         )}
       </div>
     </aside>

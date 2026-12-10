@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Cpu,
   Database,
   FilePlus2,
@@ -82,6 +84,30 @@ export default function ClientsKnowledgePage() {
   const [prodSyncKb, setProdSyncKb] = useState(true);
   const [prodFiles, setProdFiles] = useState<File[]>([]);
   const [prodSaving, setProdSaving] = useState(false);
+  const [showProductForm, setShowProductForm] = useState(false);
+  const [productSearch, setProductSearch] = useState("");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("");
+  const [productPage, setProductPage] = useState(1);
+  const [productPageSize, setProductPageSize] = useState(12);
+  const [productsLoading, setProductsLoading] = useState(false);
+
+  const productCategories = useMemo(() => [...new Set(clientProducts.map((p) => p.category))].sort(), [clientProducts]);
+  const filteredProducts = useMemo(() => {
+    const query = productSearch.trim().toLocaleLowerCase();
+    return clientProducts.filter((p) =>
+      (!productCategoryFilter || p.category === productCategoryFilter) &&
+      (!query || `${p.name} ${p.sku} ${p.description}`.toLocaleLowerCase().includes(query))
+    );
+  }, [clientProducts, productSearch, productCategoryFilter]);
+  const productPageCount = Math.max(1, Math.ceil(filteredProducts.length / productPageSize));
+  const currentProductPage = Math.min(productPage, productPageCount);
+  const pagedProducts = filteredProducts.slice((currentProductPage - 1) * productPageSize, currentProductPage * productPageSize);
+
+  useEffect(() => { setProductPage(1); }, [productSearch, productCategoryFilter, productPageSize]);
+  useEffect(() => {
+    setProductSearch(""); setProductCategoryFilter(""); setProductPage(1);
+    setShowProductForm(false); setEditingProductId(null);
+  }, [selectedClientId]);
 
   // 新建客户表单
   const [showNewClient, setShowNewClient] = useState(false);
@@ -141,15 +167,19 @@ export default function ClientsKnowledgePage() {
       setClientProducts([]);
       return;
     }
+    setProductsLoading(true);
     try {
       const [prods, unass] = await Promise.all([
         api.listProducts({ clientId: cid }),
         api.listProducts({ unassignedOnly: true }).catch(() => []),
       ]);
       setClientProducts(prods);
-      setUnassignedProducts(unass);
-    } catch {
-      setClientProducts([]);
+      // 客户账号的接口始终返回自身商品，不能把这些商品当作“未归属”再次展示。
+      setUnassignedProducts(unass.filter((p) => p.client_id == null));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "产品资料加载失败，请刷新重试");
+    } finally {
+      setProductsLoading(false);
     }
   };
 
@@ -228,6 +258,7 @@ export default function ClientsKnowledgePage() {
         await api.uploadProductAssets(saved.id, prodFiles, roles);
       }
       resetProductForm();
+      setShowProductForm(false);
       await loadClientProducts(selectedClientId);
       if (prodSyncKb) {
         api.listClientKbDocs(selectedClientId).then(setClientDocs).catch(() => {});
@@ -361,10 +392,10 @@ export default function ClientsKnowledgePage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
             <BookOpen className="h-6 w-6 text-indigo-600" />
-            出海客户管理台与美区风控知识库
+            客户与产品
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            统一登录 · 一客户一独立知识库（支持 WeKnora 无头集成 / 内置 MySQL）· 预装《美区 TikTok 风控政策 2026.12 版》6 道创作前合规预检
+            管理商品素材、品牌知识与创作规范，让每次视频创作都有据可依。
           </p>
         </div>
         <button
@@ -438,9 +469,9 @@ export default function ClientsKnowledgePage() {
         </form>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[224px_minmax(0,1fr)]">
         {/* 左侧：客户列表 */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="h-fit min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
           <div className="text-xs font-semibold text-slate-700 flex items-center justify-between">
             <span>已托管出海客户 ({clients.length})</span>
             <Database className="h-3.5 w-3.5 text-slate-400" />
@@ -465,13 +496,13 @@ export default function ClientsKnowledgePage() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-900 truncate">{c.name}</span>
+                      <span title={c.name} className="min-w-0 text-sm font-semibold text-slate-900 break-words">{c.name}</span>
                       <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
                         {c.kb_provider === "weknora" ? "WeKnora" : "MySQL"}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
-                      <span>{c.code}</span>
+                    <div className="text-[11px] text-slate-500 mt-2 flex flex-wrap items-center justify-between gap-1">
+                      <span className="break-all">{c.code}</span>
                       <span>{c.stores.length} 个海外店铺</span>
                     </div>
                   </button>
@@ -482,15 +513,15 @@ export default function ClientsKnowledgePage() {
         </div>
 
         {/* 右侧：4 个核心功能页签 */}
-        <div className="lg:col-span-3 space-y-4">
-          <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+        <div className="min-w-0 space-y-4">
+          <div className="flex gap-1 overflow-x-auto border-b border-slate-200 pb-3" role="tablist" aria-label="客户管理">
             {[
               { id: "products", label: `产品资料库 (${clientProducts.length})`, icon: Package },
-              { id: "kb", label: "客户专属知识库 & 混合检索", icon: BookOpen },
-              { id: "stores", label: "旗下多店铺防关联档案", icon: Store },
-              { id: "edge", label: `Mac mini 轻节点 (${edgeNodes.length})`, icon: Cpu },
-              { id: "policies", label: `美区风控共享库 (${sharedPolicies.length})`, icon: ShieldCheck },
-              { id: "preflight", label: "美区创作前合规预检台", icon: ShieldAlert },
+              { id: "kb", label: "品牌知识库", icon: BookOpen },
+              { id: "stores", label: "店铺档案", icon: Store },
+              { id: "edge", label: `设备 (${edgeNodes.length})`, icon: Cpu },
+              { id: "policies", label: "共享规范", icon: ShieldCheck },
+              { id: "preflight", label: "合规预检", icon: ShieldAlert },
             ].map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -498,8 +529,10 @@ export default function ClientsKnowledgePage() {
                 <button
                   key={t.id}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
                   onClick={() => setActiveTab(t.id as typeof activeTab)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-semibold transition ${
                     active ? "bg-indigo-600 text-white" : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50"
                   }`}
                 >
@@ -519,13 +552,17 @@ export default function ClientsKnowledgePage() {
               ) : (
                 <>
                   {/* 新建 / 编辑客户产品表单 */}
-                  <form onSubmit={handleSaveProduct} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div><h2 className="text-lg font-semibold text-slate-900">产品资料库</h2><p className="mt-1 text-xs text-slate-500">{clientProducts.length} 件商品 · {clientProducts.reduce((sum, p) => sum + p.assets.filter((a) => a.asset_role !== "ref_video").length, 0)} 份图片素材</p></div>
+                    <button type="button" aria-expanded={showProductForm} aria-controls="product-editor" onClick={() => { resetProductForm(); setShowProductForm((v) => !v); }} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"><Plus className="h-4 w-4" />{showProductForm ? "收起表单" : "新增商品"}</button>
+                  </div>
+                  {showProductForm && <form id="product-editor" onSubmit={handleSaveProduct} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
                         <Package className="h-4 w-4 text-indigo-600" />
                         {editingProductId
                           ? `正在编辑产品 #${editingProductId}`
-                          : `为「${selectedClient.name}」新增产品资料（五大视频工作台通用复用）`}
+                          : "新增商品资料"}
                       </span>
                       {editingProductId && (
                         <button type="button" onClick={resetProductForm} className="text-xs text-slate-500 underline">
@@ -535,6 +572,7 @@ export default function ClientsKnowledgePage() {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <input
+                        aria-label="商品名称"
                         required
                         value={prodName}
                         onChange={(e) => setProdName(e.target.value)}
@@ -542,12 +580,14 @@ export default function ClientsKnowledgePage() {
                         className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
                       />
                       <input
+                        aria-label="商品 SKU"
                         value={prodSku}
                         onChange={(e) => setProdSku(e.target.value)}
                         placeholder="SKU 编码（留空自动生成）"
                         className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
                       />
                       <input
+                        aria-label="商品类目"
                         value={prodCategory}
                         onChange={(e) => setProdCategory(e.target.value)}
                         placeholder="商品类目（如：汽车清洁 / 汽配养护）"
@@ -555,6 +595,7 @@ export default function ClientsKnowledgePage() {
                       />
                     </div>
                     <textarea
+                      aria-label="商品介绍与卖点"
                       rows={2}
                       value={prodDesc}
                       onChange={(e) => setProdDesc(e.target.value)}
@@ -562,6 +603,7 @@ export default function ClientsKnowledgePage() {
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                     />
                     <input
+                      aria-label="品牌视觉规范"
                       value={prodBrandGuide}
                       onChange={(e) => setProdBrandGuide(e.target.value)}
                       placeholder="品牌视觉与锁品规范（可选，如：保持瓶身白色+蓝色喷头及正面 Logo 清晰不变形）"
@@ -598,43 +640,61 @@ export default function ClientsKnowledgePage() {
                         {prodSaving ? "正在保存与上传..." : editingProductId ? "保存产品修改" : "保存到客户产品库"}
                       </button>
                     </div>
-                  </form>
+                  </form>}
 
                   {/* 客户专属产品卡片列表 */}
                   <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-                    <div className="text-xs font-semibold text-slate-800">
-                      「{selectedClient.name}」名下产品 ({clientProducts.length})
+                    <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 pb-4">
+                      <label className="relative min-w-0 flex-1 basis-48">
+                        <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                        <input aria-label="搜索产品" value={productSearch} onChange={(e) => setProductSearch(e.target.value)} placeholder="搜索商品名称、SKU 或卖点" className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-3 text-sm" />
+                      </label>
+                      <select aria-label="商品类目筛选" value={productCategoryFilter} onChange={(e) => setProductCategoryFilter(e.target.value)} className="max-w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm">
+                        <option value="">全部类目</option>
+                        {productCategories.map((c) => <option value={c} key={c}>{c}</option>)}
+                      </select>
+                      <label className="flex items-center gap-2 text-xs text-slate-500">每页
+                        <select aria-label="每页商品数量" value={productPageSize} onChange={(e) => setProductPageSize(Number(e.target.value))} className="rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-700">
+                          {[12, 24, 48].map((n) => <option key={n} value={n}>{n} 件</option>)}
+                        </select>
+                      </label>
                     </div>
-                    {clientProducts.length === 0 ? (
-                      <div className="rounded-xl bg-slate-50 p-4 text-xs text-slate-500">
-                        该客户暂无产品资料，请在上方新增产品并上传实拍图，或在下方一键认领历史商品。
+                    {productsLoading ? (
+                      <div role="status" aria-label="加载商品" className="grid gap-4 xl:grid-cols-2">{[1,2,3,4].map((n) => <div key={n} className="h-56 animate-pulse rounded-xl bg-slate-100" />)}</div>
+                    ) : filteredProducts.length === 0 ? (
+                      <div className="rounded-xl bg-slate-50 px-4 py-12 text-center text-sm text-slate-500">
+                        <Package className="mx-auto mb-3 h-8 w-8 text-slate-300" />
+                        {clientProducts.length === 0 ? "还没有商品，点击「新增商品」上传第一份产品资料。" : "没有匹配的商品，试试其他关键词或清除筛选。"}
+                        {clientProducts.length > 0 && <button type="button" onClick={() => { setProductSearch(""); setProductCategoryFilter(""); }} className="mt-3 block w-full text-indigo-600 hover:underline">清除筛选</button>}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {clientProducts.map((p) => {
+                      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-2" data-testid="product-grid">
+                        {pagedProducts.map((p) => {
                           const imgs = p.assets.filter((a) => a.asset_role !== "ref_video");
                           return (
-                            <div key={p.id} className="rounded-xl border border-slate-200 p-3.5 space-y-2.5 bg-slate-50/50">
-                              <div className="flex items-start gap-3">
+                            <article key={p.id} data-testid="product-card" className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 space-y-3 transition-colors hover:border-indigo-300">
+                              <div className="flex min-w-0 flex-col items-start gap-3 sm:flex-row">
                                 {imgs[0] ? (
                                   <img
                                     src={mediaUrl(imgs[0].media_url)}
                                     alt={p.name}
-                                    className="h-16 w-16 rounded-lg object-cover border border-slate-200 shrink-0 bg-white"
+                                    loading="lazy"
+                                    className="h-20 w-20 rounded-lg object-contain border border-slate-100 shrink-0 bg-slate-50"
                                   />
                                 ) : (
-                                  <div className="h-16 w-16 rounded-lg border border-dashed border-slate-300 bg-white flex items-center justify-center text-[10px] text-slate-400 shrink-0">
+                                  <div className="h-20 w-20 rounded-lg border border-dashed border-slate-300 bg-white flex items-center justify-center text-xs text-slate-400 shrink-0">
                                     无图
                                   </div>
                                 )}
-                                <div className="min-w-0 flex-1 space-y-1">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="text-sm font-bold text-slate-900 truncate">{p.name}</div>
+                                <div className="min-w-0 w-full flex-1 space-y-1">
+                                  <div className="flex min-w-0 items-start justify-between gap-2">
+                                    <div title={p.name} className="min-w-0 flex-1 break-words text-sm font-semibold leading-5 text-slate-900 line-clamp-2">{p.name.replace(/^【TikTokShopHolidayHaul】\s*/, "")}</div>
                                     <div className="flex items-center gap-1 shrink-0">
                                       <button
                                         type="button"
                                         title="编辑产品"
                                         onClick={() => {
+                                          setShowProductForm(true);
                                           setEditingProductId(p.id);
                                           setProdName(p.name);
                                           setProdSku(p.sku);
@@ -642,6 +702,7 @@ export default function ClientsKnowledgePage() {
                                           setProdDesc(p.description);
                                           setProdBrandGuide(p.brand_guidelines);
                                           setProdFiles([]);
+                                          requestAnimationFrame(() => document.getElementById("product-editor")?.scrollIntoView({ behavior: "smooth", block: "start" }));
                                         }}
                                         className="rounded p-1 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600"
                                       >
@@ -661,20 +722,22 @@ export default function ClientsKnowledgePage() {
                                       </button>
                                     </div>
                                   </div>
-                                  <div className="text-[11px] text-slate-500">
-                                    SKU: {p.sku} · {p.category} · {imgs.length} 张实拍图
+                                  <div className="break-words font-mono text-xs text-slate-500">
+                                    {p.sku}
                                   </div>
-                                  <p className="text-[11px] text-slate-600 line-clamp-2">{p.description || "暂无卖点描述"}</p>
+                                  <p className="break-words text-xs text-slate-500 line-clamp-1">{p.category} · {imgs.length} 张图片</p>
                                 </div>
                               </div>
+                              <p className="min-h-10 break-words text-xs leading-5 text-slate-500 line-clamp-2">{p.description || "暂无卖点描述"}</p>
 
                               {/* 缩略图条 + 追加图片 + 删单图 */}
-                              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                              <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto pb-1">
                                 {imgs.slice(0, 6).map((a) => (
                                   <div key={a.id} className="relative group shrink-0">
                                     <img
                                       src={mediaUrl(a.media_url)}
                                       alt=""
+                                      loading="lazy"
                                       className="h-10 w-10 rounded object-cover border border-slate-200 bg-white"
                                     />
                                     <button
@@ -684,7 +747,7 @@ export default function ClientsKnowledgePage() {
                                         await api.deleteProductAsset(p.id, a.id);
                                         await loadClientProducts(selectedClient.id);
                                       }}
-                                      className="hidden group-hover:flex absolute -top-1 -right-1 h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-[9px] text-white"
+                                      className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-rose-600 text-[9px] text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                                     >
                                       ×
                                     </button>
@@ -735,11 +798,22 @@ export default function ClientsKnowledgePage() {
                                   去智能剪辑
                                 </Link>
                               </div>
-                            </div>
+                            </article>
                           );
                         })}
                       </div>
                     )}
+                    {!productsLoading && filteredProducts.length > 0 && <nav aria-label="商品分页" className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                      <p aria-live="polite" className="text-xs tabular-nums text-slate-500">共 {filteredProducts.length} 件，显示 {(currentProductPage - 1) * productPageSize + 1}–{Math.min(currentProductPage * productPageSize, filteredProducts.length)} 件</p>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button type="button" aria-label="上一页商品" disabled={currentProductPage === 1} onClick={() => setProductPage(currentProductPage - 1)} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35"><ChevronLeft className="h-4 w-4" /></button>
+                        {Array.from({ length: productPageCount }, (_, i) => i + 1).filter((page) => page === 1 || page === productPageCount || Math.abs(page - currentProductPage) <= 1).map((page, i, pages) => <span key={page} className="inline-flex items-center gap-1">
+                          {i > 0 && page - pages[i - 1] > 1 && <span className="px-1 text-slate-400">…</span>}
+                          <button type="button" aria-label={`商品第 ${page} 页`} aria-current={page === currentProductPage ? "page" : undefined} onClick={() => setProductPage(page)} className={`h-9 min-w-9 rounded-lg px-2 text-xs font-medium tabular-nums ${page === currentProductPage ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{page}</button>
+                        </span>)}
+                        <button type="button" aria-label="下一页商品" disabled={currentProductPage === productPageCount} onClick={() => setProductPage(currentProductPage + 1)} className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-35"><ChevronRight className="h-4 w-4" /></button>
+                      </div>
+                    </nav>}
                   </div>
 
                   {/* 历史未归属商品认领区（平滑迁移老数据） */}

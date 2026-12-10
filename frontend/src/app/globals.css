@@ -3,7 +3,31 @@
 @tailwind utilities;
 
 body {
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: #f3f6f8;
+  color: #152333;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+@layer base {
+  * { box-sizing: border-box; }
+  body { margin: 0; -webkit-font-smoothing: antialiased; }
+  button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+  button:not(:disabled), select { cursor: pointer; }
+  :focus-visible { outline: 2px solid #168899; outline-offset: 3px; }
+  input, textarea, select { min-width: 0; }
+  input:focus, textarea:focus, select:focus { border-color: #168899; outline: 2px solid #d2f1f2; outline-offset: 0; }
+  input[type="checkbox"], input[type="radio"] { accent-color: #087487; }
+  h1, h2, h3 { letter-spacing: -0.025em; }
+  ::selection { background: #c5e9ed; color: #0b3b47; }
+}
+
+.workspace-sidebar { background-image: linear-gradient(165deg, #122332 0%, #101a27 45%, #0d1723 100%); }
+.app-content > div { width: 100%; min-width: 0; }
+.app-content h1 { font-size: 1.5rem; font-weight: 650; line-height: 1.4; }
+.app-content .shadow-sm { box-shadow: 0 1px 2px rgb(15 23 42 / 3%); }
+.app-content input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.app-content select, .app-content textarea { transition: border-color 150ms, box-shadow 150ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

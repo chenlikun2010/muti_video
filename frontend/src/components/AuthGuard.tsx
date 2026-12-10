@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { Sidebar } from "@/components/Sidebar";
 import { api, clearAuthToken } from "@/lib/api";
+import Link from "next/link";
+import { ChevronRight, Plus } from "lucide-react";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -151,9 +153,15 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen">
+    <div className="flex min-h-[100dvh] flex-col md:flex-row">
       <Sidebar />
-      <main className="flex-1 overflow-y-auto p-6 lg:p-8">{children}</main>
+      <div className="min-w-0 flex-1">
+        <header className="workspace-header flex h-16 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/90 px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-slate-400"><span className="hidden font-mono tracking-widest sm:inline">WORKSPACE</span><ChevronRight className="hidden h-3 w-3 sm:block" /><span className="truncate text-slate-700">{pathname === "/clients" ? "客户与产品" : pathname === "/" ? "生产总览" : "视频创作工作台"}</span></div>
+          <Link href="/create" className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"><Plus className="h-3.5 w-3.5" />新建视频</Link>
+        </header>
+        <main id="main-content" className="app-content min-w-0 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">{children}</main>
+      </div>
     </div>
   );
 }
