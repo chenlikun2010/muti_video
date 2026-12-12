@@ -78,6 +78,11 @@ class VideoSkillAgent:
             explicit_skill=skill_name,
             has_product=product_id is not None,
         )
+        if skill.mode == "motion_graphics":
+            from app.services.short_drama_skill_engine import ConversationalShortDramaEngine
+            return await ConversationalShortDramaEngine().start_session(
+                db=db, user_prompt=user_prompt, skill_name=skill.name, product_id=product_id,
+            )
         trace.append({
             "time": _now_iso(),
             "step": "skill_routing",

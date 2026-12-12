@@ -101,6 +101,9 @@ class SkillRegistry:
             return skills[explicit_skill]
 
         lower_prompt = (user_prompt or "").lower()
+        motion_cues = ("动效", "动画讲解", "图表讲解", "产品发布片", "口播包装", "huashu", "motion graphics")
+        if any(cue in lower_prompt for cue in motion_cues) and "huashu-motion" in skills:
+            return skills["huashu-motion"]
         smart_edit_cues = (
             "智能剪辑", "视频剪辑", "粗剪", "精剪", "去气口", "剪辑单", "剪辑脚本",
             "导入视频", "口播剪辑", "实拍剪辑", "claude-video-editing", "video-edit-rules",

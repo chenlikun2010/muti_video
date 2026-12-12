@@ -1,0 +1,5 @@
+{
+  "name": "mojarra-motion-runtime",
+  "private": true,
+  "dependencies": { "huashu-motion": "0.6.1" }
+}

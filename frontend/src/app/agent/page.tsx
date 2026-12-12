@@ -53,6 +53,16 @@ const REF_KIND_LABELS: Record<AgentReferenceImage["kind"], string> = {
 
 const STORY_STARTERS = [
   {
+    title: "动效发布片 · 产品功能与品牌介绍",
+    tag: "huashu-motion",
+    prompt: "请根据我提供的产品资料和图片，制作一条 30 秒产品动效发布片，突出核心功能，用简洁动画和中文旁白讲清楚产品价值，不编造产品数据。",
+  },
+  {
+    title: "动画讲解 · 把复杂内容讲清楚",
+    tag: "huashu-motion",
+    prompt: "请把我提供的内容制作成动画讲解视频，通过问题、步骤和结论讲清楚，配中文旁白。",
+  },
+  {
     title: "产品实拍图 / 公司品牌宣传片 · ≤40秒 真人实拍 TVC 广告",
     tag: "manju-laoli-skill",
     prompt:
@@ -950,6 +960,19 @@ export default function ConversationalSkillAgentPage() {
       );
     }
 
+    if (art.type === "motion_delivery") {
+      const videoUrl = art.data.video_url as string;
+      const report = art.data.qa_report as { duration_sec: number; width: number; height: number; target_duration_sec: number };
+      return (
+        <div key={idx} className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 space-y-3">
+          <div className="font-semibold text-emerald-900">{art.title}</div>
+          <video controls preload="metadata" src={mediaUrl(videoUrl)} className="w-full max-w-xl rounded-xl bg-black" />
+          <p className="text-xs text-slate-600">{report.width} × {report.height} · {report.duration_sec.toFixed(1)} 秒 · 画幅与时长检查通过{report.duration_sec > report.target_duration_sec + 1 ? "（为完整保留旁白已延长时长）" : ""}</p>
+          <a href={mediaUrl(videoUrl)} download className="inline-flex rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white">下载 MP4</a>
+          <p className="text-xs text-slate-500">发送修改意见可生成新版脚本，确认后重新渲染。</p>
+        </div>
+      );
+    }
     if (art.type === "video_delivery") {
       const videoUrl = art.data.video_url as string | undefined;
       const qa = (art.data.qa_report as AgentRun["qa_report_json"]) || {};
@@ -974,7 +997,7 @@ export default function ConversationalSkillAgentPage() {
                   下载 MP4
                 </a>
               )}
-              {activeRun && (
+              {activeRun && activeRun.skill_mode !== "motion_graphics" && (
                 <button
                   type="button"
                   disabled={busy}

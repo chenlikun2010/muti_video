@@ -1374,6 +1374,14 @@ class ConversationalShortDramaEngine:
             has_product=bool(product_id is not None or normalized_refs or resolved_product),
         )
 
+        if skill.mode == "motion_graphics":
+            from app.services.motion_service import MotionEngine
+            return await MotionEngine().start(db, clean_prompt, product_id, {
+                "company_name": resolved_company, "product_name": resolved_product,
+                "product_description": resolved_product_desc, "brand_guidelines": resolved_brand_guidelines,
+                "reference_images": normalized_refs,
+            })
+
         thinking_steps: list[dict[str, Any]] = [
             {
                 "time": _now_hms(),
@@ -1637,6 +1645,10 @@ class ConversationalShortDramaEngine:
         new_refs, new_ref_paths = self._resolve_safe_ref_images(reference_images)
         if not answers and not message and not new_refs:
             raise ValueError("请输入回复内容、上传参考图或选择确认选项")
+
+        if run.skill_mode == "motion_graphics":
+            from app.services.motion_service import MotionEngine
+            return await MotionEngine().reply(db, run, message, answers, new_refs, sync)
 
         plan = copy.deepcopy(run.plan_json or {})
         messages = copy.deepcopy(run.messages_json or [])
@@ -3536,6 +3548,28 @@ class ConversationalShortDramaEngine:
             raise ValueError("会话不存在")
         if run.status in ("RUNNING", "RENDERING"):
             raise ValueError("当前任务正在后台执行中，无需重复触发续跑")
+
+        if run.skill_mode == "motion_graphics":
+            from app.services.motion_service import MotionEngine
+            plan = copy.deepcopy(run.plan_json or {})
+            has_script = bool(plan.get("script"))
+            run.messages_json = list(run.messages_json or []) + [{
+                "id": f"user_{len(run.messages_json or [])}",
+                "role": "user",
+                "content": "断点续跑：继续渲染动效视频" if has_script else "断点续跑：重新生成动效脚本",
+            }]
+            run.status = "RENDERING" if has_script else "RUNNING"
+            run.current_stage = "motion_render" if has_script else "motion_script"
+            run.pending_questions_json = []
+            await db.commit()
+            engine = MotionEngine()
+            if sync:
+                await engine.work(run.id, has_script)
+                await db.refresh(run)
+            else:
+                await db.refresh(run)
+                _register_bg_task(run.id, engine.work(run.id, has_script))
+            return run
 
         plan = copy.deepcopy(run.plan_json or {})
         messages = copy.deepcopy(run.messages_json or [])
