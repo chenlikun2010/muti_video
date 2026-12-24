@@ -22,7 +22,8 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { api, AuthUser, clearAuthToken, DashboardSummary } from "@/lib/api";
+import { api, AuthUser, clearAuthToken, DashboardSummary, EdgeGFlowStatusResponse } from "@/lib/api";
+import { LocalGFlowModal } from "@/components/LocalGFlowModal";
 
 const NAV_ITEMS = [
   { href: "/", label: "总览看板", icon: LayoutDashboard },
@@ -42,10 +43,20 @@ export function Sidebar() {
   const pathname = usePathname();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [gflowStatus, setGflowStatus] = useState<EdgeGFlowStatusResponse | null>(null);
+  const [gflowModalOpen, setGflowModalOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const loadGFlow = () => {
+      api
+        .getEdgeGFlowStatus()
+        .then((res) => {
+          if (active) setGflowStatus(res);
+        })
+        .catch(() => {});
+    };
     const loadAuth = () => {
       api
         .getAuthMe()
@@ -55,6 +66,7 @@ export function Sidebar() {
         .catch(() => {
           if (active) setCurrentUser(null);
         });
+      loadGFlow();
     };
     const load = () => {
       api
@@ -67,7 +79,10 @@ export function Sidebar() {
     load();
     loadAuth();
     window.addEventListener("aiv-auth-changed", loadAuth);
-    const timer = setInterval(load, 8000);
+    const timer = setInterval(() => {
+      load();
+      loadGFlow();
+    }, 10000);
     return () => {
       active = false;
       window.removeEventListener("aiv-auth-changed", loadAuth);
@@ -156,6 +171,44 @@ export function Sidebar() {
         )}
       </div>
 
+      <div className={`${menuOpen ? "block" : "hidden"} mx-3 mb-3 md:block`}>
+        <button
+          type="button"
+          onClick={() => setGflowModalOpen(true)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-left text-xs transition hover:border-cyan-700/70 hover:bg-slate-900"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Sparkles
+              className={`h-3.5 w-3.5 shrink-0 ${
+                gflowStatus?.online && gflowStatus?.auth_ok
+                  ? "text-emerald-400"
+                  : gflowStatus?.online
+                    ? "text-amber-400"
+                    : "text-slate-500"
+              }`}
+            />
+            <span className="truncate font-medium text-slate-200">本地 Google Flow</span>
+          </span>
+          <span
+            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              gflowStatus?.online && gflowStatus?.auth_ok
+                ? "bg-emerald-500/20 text-emerald-300"
+                : gflowStatus?.online
+                  ? "bg-amber-500/20 text-amber-300"
+                  : "bg-slate-800 text-slate-400"
+            }`}
+          >
+            {gflowStatus?.online && gflowStatus?.auth_ok
+              ? gflowStatus.credits != null
+                ? `${gflowStatus.credits}分`
+                : "已登录"
+              : gflowStatus?.online
+                ? "去登录"
+                : "未连接"}
+          </span>
+        </button>
+      </div>
+
       <div className="mx-5 mb-5 hidden space-y-2 border-t border-slate-800 pt-4 text-[11px] md:block">
         <div className="font-semibold text-slate-300 flex items-center justify-between">
           <span>工作台服务</span>
@@ -188,6 +241,12 @@ export function Sidebar() {
           <div className="text-slate-500">正在连接服务…</div>
         )}
       </div>
+      <LocalGFlowModal
+        open={gflowModalOpen}
+        onClose={() => setGflowModalOpen(false)}
+        clientId={currentUser?.client_id ?? null}
+        onStatusChange={(next) => setGflowStatus(next)}
+      />
     </aside>
   );
 }

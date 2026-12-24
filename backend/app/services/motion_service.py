@@ -60,7 +60,7 @@ def build_html(script: dict, config: dict, images: list[str]) -> str:
         if scene["layout"] in ("steps", "cards"):
             body = "".join(f'<div class="card"><b>{part_index + 1:02}</b>{html.escape(part.strip())}</div>' for part_index, part in enumerate(scene["body"].split("；")[:3]) if part.strip())
         sections.append(f'<section id="s{index}"><div class="copy"><small>{index + 1:02} / {len(script["scenes"]):02}</small><h1>{html.escape(scene["title"])}</h1><div class="body">{body}</div></div><div class="visual">{image_tag}</div><div class="subtitle">{html.escape(scene["narration"]) if config["voice"] == "yes" else ""}</div></section>')
-        animation.append(f"tl.addLabel('scene:{index}',{cursor}).set('#s{index}',{{visibility:'visible'}},{cursor}).fromTo('#s{index} .copy',{{y:55,opacity:0}},{{y:0,opacity:1,duration:.7}},{cursor}).fromTo('#s{index} .visual',{{scale:.88,opacity:0}},{{scale:1,opacity:1,duration:1}},{cursor}).to('#s{index} .visual',{{y:-20,duration:{max(.2, duration-1)},ease:'sine.inOut'}},{cursor+.8}).set('#s{index}',{{visibility:'hidden'}},{cursor+duration});")
+        animation.append(f"tl.addLabel('scene:{index}',{cursor}).set('#s{index}',{{visibility:'visible'}},{cursor}).fromTo('#s{index} .copy',{{y:55,opacity:0}},{{y:0,opacity:1,duration:.7}},{cursor}).fromTo('#s{index} .visual',{{scale:.88,opacity:0}},{{scale:1,opacity:1,duration:1}},{cursor}).to('#s{index} .visual',{{y:-20,duration:{max(.2, duration-.8)},ease:'sine.inOut'}},{cursor+.8}).set('#s{index}',{{visibility:'hidden'}},{cursor+duration});")
         cursor += duration
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><script src="vendor/gsap.min.js"></script><style>
     @font-face{{font-family:Motion;src:url('assets/fonts/NotoSansSC-500.woff')}}
@@ -201,28 +201,48 @@ class MotionEngine:
         total = 0.0
         for index, scene in enumerate(script["scenes"]):
             duration = script["duration"] / len(script["scenes"])
+            if config["voice"] == "yes" and not scene["narration"]:
+                duration = 2.0
             if config["voice"] == "yes" and scene["narration"]:
                 audio = project / f"voice_{index}.wav"
                 actual, _, _ = await synthesize_character_line(scene["narration"], "edge_tts", "zh-CN-XiaoxiaoNeural", "清晰自然", "neutral", audio)
-                duration = max(duration, actual + .5)
+                # Follow the spoken line instead of padding every scene to an equal slot.
+                # Quantize to render frames; leave only a short breath between lines.
+                duration = math.ceil((actual + .25) * 30) / 30
                 audio_index = len(audio_inputs) // 2 + 1
                 audio_inputs.extend(["-i", str(audio)])
                 filters.append(f"[{audio_index}:a]adelay={round(total*1000)}:all=1[a{audio_index}]")
             scene["duration"] = duration
             total += duration
+        # A continuous music bed also covers scene boundaries and pure-motion videos.
+        # Generate locally so music never depends on a paid provider being available.
+        from app.services.drama_audio_service import MOOD_BGM_PRESETS
+        music = project / "music.wav"
+        expr = MOOD_BGM_PRESETS["warm_daily"]["ffmpeg_expr"]
+        await command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                      f"aevalsrc='{expr}':s=48000:d={total}", "-af",
+                      f"lowpass=f=1800,afade=t=in:d=0.4,afade=t=out:st={max(0, total-.6)}:d=0.6",
+                      str(music))
+        music_index = len(audio_inputs) // 2 + 1
+        audio_inputs.extend(["-i", str(music)])
+        voice_labels = "".join(f"[a{index+1}]" for index in range(len(filters)))
+        voice_count = len(filters)
+        filters.append(f"[{music_index}:a]volume=0.22[music]")
+        if voice_count:
+            filters.append(f"{voice_labels}amix=inputs={voice_count}:normalize=0,apad,atrim=duration={total},loudnorm=I=-16:TP=-1.5:LRA=11[voice]")
+            filters.append("[voice][music]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.89[mix]")
+        else:
+            filters.append("[music]anull[mix]")
         (project / "index.html").write_text(build_html(script, config, images), encoding="utf-8")
         silent = project / "silent.mp4"
         await command("node", str(cli), "render", str(project), "--out", str(silent), "--fps", "30", "--workers", "2", "--silent")
-        if filters:
-            labels = "".join(f"[a{index+1}]" for index in range(len(filters)))
-            filters.append(f"{labels}amix=inputs={len(filters)}:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,apad[mix]")
-            await command("ffmpeg", "-v", "error", "-y", "-i", str(silent), *audio_inputs, "-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-t", str(total), "-movflags", "+faststart", str(output))
-        else:
-            shutil.copy2(silent, output)
+        await command("ffmpeg", "-v", "error", "-y", "-i", str(silent), *audio_inputs, "-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-t", str(total), "-movflags", "+faststart", str(output))
         probe = json.loads(await command("ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(output)))
+        if not any(stream["codec_type"] == "audio" for stream in probe["streams"]):
+            raise RuntimeError("成片缺少音轨")
         video = next(stream for stream in probe["streams"] if stream["codec_type"] == "video")
         expected = (1080, 1920) if config["aspect"] == "9:16" else (1920, 1080)
         measured = float(probe["format"]["duration"])
         if (video["width"], video["height"]) != expected or not math.isfinite(measured) or abs(measured-total) > 1:
             raise RuntimeError("成片画幅或时长检查失败")
-        return {"video_url": storage.to_media_url(relative), "duration_sec": measured, "width": expected[0], "height": expected[1], "passed": True, "engine": "huashu-motion", "target_duration_sec": script["duration"]}
+        return {"video_url": storage.to_media_url(relative), "duration_sec": measured, "width": expected[0], "height": expected[1], "passed": True, "engine": "huashu-motion", "target_duration_sec": script["duration"], "background_music": "warm_daily", "scene_durations_sec": [scene["duration"] for scene in script["scenes"]], "pacing": "voice_aligned" if config["voice"] == "yes" else "target_duration"}

@@ -78,6 +78,9 @@ class VideoSkillAgent:
             explicit_skill=skill_name,
             has_product=product_id is not None,
         )
+        if skill.mode == "tiktok_real_product":
+            from app.services.tiktok_product_video import TikTokProductEngine
+            return await TikTokProductEngine().start_session(db, user_prompt=user_prompt, product_id=product_id)
         if skill.mode == "motion_graphics":
             from app.services.short_drama_skill_engine import ConversationalShortDramaEngine
             return await ConversationalShortDramaEngine().start_session(

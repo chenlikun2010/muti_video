@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     # CLIProxy 本地代理优先剧本分镜 & 文生图 / 图生图引擎（默认走 Gemini 文本与生图模型）
     prefer_cliproxy_script: bool = True
     cliproxy_script_model: str = "gemini-4-neon-medium"
+    tiktok_cliproxy_script_model: str = ""
     cliproxy_fallback_script_model: str = "gemini-3.5-flash-lite"
     prefer_cliproxy_image: bool = True
     cliproxy_api_base: str = ""

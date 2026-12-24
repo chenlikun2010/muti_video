@@ -25,6 +25,7 @@ from app.services.short_drama_skill_engine import (
 )
 from app.services.skill_agent import VideoSkillAgent
 from app.services.skill_loader import SkillRegistry
+from app.services.tiktok_product_video import TikTokDraftUnavailable
 
 
 def _to_run_out(r: AgentRun) -> AgentRunOut:
@@ -197,7 +198,7 @@ async def create_conversational_session(payload: AgentSessionCreate, db: AsyncSe
     raw_tts = (payload.tts_engine or "").strip().lower()
     resolved_tts = raw_tts if raw_tts in ("edge_tts", "gemini_tts", "minimax_tts") else "edge_tts"
     refs = [item.model_dump() for item in (payload.reference_images or [])]
-    if not (payload.user_prompt or "").strip() and not refs and not (payload.company_name or "").strip() and not (payload.product_name or "").strip() and not payload.product_id:
+    if not (payload.user_prompt or "").strip() and not refs and not payload.reference_videos and not (payload.company_name or "").strip() and not (payload.product_name or "").strip() and not payload.product_id:
         raise HTTPException(status_code=400, detail="请输入视频需求，或上传产品/公司图片、填写公司/产品名称")
     try:
         run = await engine.start_session(
@@ -209,7 +210,10 @@ async def create_conversational_session(payload: AgentSessionCreate, db: AsyncSe
             company_name=payload.company_name,
             product_name=payload.product_name,
             reference_images=refs,
+            reference_videos=[item.model_dump() for item in payload.reference_videos],
         )
+    except TikTokDraftUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _to_run_out(run)
@@ -232,7 +236,10 @@ async def reply_conversational_session(
             answers=payload.answers,
             reference_images=refs,
             sync=payload.sync,
+            reference_videos=[item.model_dump() for item in payload.reference_videos],
         )
+    except TikTokDraftUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _to_run_out(run)

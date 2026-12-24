@@ -17,6 +17,7 @@ import argparse
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import logging
 import os
@@ -40,6 +41,7 @@ logger = logging.getLogger("edge_agent")
 _IOPLATFORM_UUID_RE = re.compile(r'"IOPlatformUUID"\s*=\s*"([^"]+)"')
 _IOPLATFORM_SERIAL_RE = re.compile(r'"IOPlatformSerialNumber"\s*=\s*"([^"]+)"')
 _FLOW_PROJECT_URL_RE = re.compile(r"flow\.google(?:labs)?\.com/(?:fx/[a-z\-]+/tools/flow/)?project/([0-9a-fA-F\-]{36})")
+_SAFE_PROFILE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$")
 
 
 def _is_ui_drift_output(output: str) -> bool:
@@ -152,6 +154,60 @@ class EdgeAgentRunner:
             self.edge_token = str(data["edge_token"])
             self.client_id = int(data["client_id"])
             self.local_storage_policy = str(data.get("local_storage_policy") or "local_only")
+            return data
+
+    def _config_file(self) -> Path:
+        return self.vault_dir / ".edge_agent_config.json"
+
+    def _save_local_config(self) -> None:
+        try:
+            self.vault_dir.mkdir(parents=True, exist_ok=True)
+            self._config_file().write_text(
+                json.dumps(
+                    {
+                        "server_url": self.server_url,
+                        "machine_id": self.machine_id,
+                        "client_id": self.client_id,
+                        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except Exception as exc:
+            logger.warning("写入本地轻节点配置失败: %s", exc)
+
+    async def pair_with_server(self, pair_code: str, node_name: str = "") -> dict[str, Any]:
+        """使用 Web 端生成的 6 位配对码自动绑定本机到当前客户账号。"""
+        code = (pair_code or "").strip().upper()
+        if not code:
+            raise RuntimeError("配对码不能为空")
+        host_label = (node_name or "").strip() or f"{platform.node() or 'Local'} Flow 助手"
+        async with self._client() as client:
+            resp = await client.post(
+                "/api/edge/pair/claim",
+                json={
+                    "pair_code": code,
+                    "machine_id": self.machine_id,
+                    "hw_model": self.hw_model,
+                    "node_name": host_label[:120],
+                },
+            )
+            if resp.status_code >= 400:
+                detail = ""
+                try:
+                    body = resp.json()
+                    if isinstance(body, dict):
+                        detail = str(body.get("detail") or body.get("message") or "")
+                except Exception:
+                    detail = resp.text[:240]
+                raise RuntimeError(f"配对失败 (HTTP {resp.status_code}): {detail or resp.reason_phrase}")
+            data = resp.json()
+            self.edge_token = str(data["edge_token"])
+            self.client_id = int(data["client_id"])
+            self.local_storage_policy = str(data.get("local_storage_policy") or "local_only")
+            self._save_local_config()
             return data
 
     def _execute_local_render(self, job: dict[str, Any]) -> tuple[Path, str]:
@@ -353,6 +409,7 @@ class EdgeAgentRunner:
             self.gflow_bin_override,
             shutil.which("gflow") or "",
             str(Path.home() / ".local" / "bin" / "gflow"),
+            str(Path.home() / ".local" / "bin" / "gflow.exe"),
             "/opt/homebrew/bin/gflow",
             "/usr/local/bin/gflow",
         ]
@@ -392,7 +449,10 @@ class EdgeAgentRunner:
 
     @staticmethod
     def _build_gflow_env() -> dict[str, str]:
-        """为 gflow 子进程构建环境：在 macOS 上若未显式配置 GFLOW_CLI_BROWSER_PROXY，自动同步系统 HTTP/SOCKS 代理。"""
+        """为 gflow 子进程构建环境：
+        1. 在 macOS 上若未显式配置 GFLOW_CLI_BROWSER_PROXY，自动同步系统 HTTP/SOCKS 代理；
+        2. 若存在 HTTP(S)_PROXY，自动清理 socks* 类型的 ALL_PROXY/all_proxy，避免 gflow-cli 内部 httpx 因缺少 socksio 报 ImportError 导致 auth status 探活失败。
+        """
         env = dict(os.environ)
         if not env.get("GFLOW_CLI_BROWSER_PROXY") and platform.system() == "Darwin":
             proxy_txt = _cmd_out(["/usr/sbin/scutil", "--proxy"])
@@ -405,12 +465,22 @@ class EdgeAgentRunner:
                     env["GFLOW_CLI_BROWSER_PROXY"] = purl
                     env.setdefault("HTTP_PROXY", purl)
                     env.setdefault("HTTPS_PROXY", purl)
+                    env.setdefault("http_proxy", purl)
+                    env.setdefault("https_proxy", purl)
                 else:
                     m_socks_en = re.search(r"\bSOCKSEnable\s*:\s*1\b", proxy_txt)
                     m_socks_host = re.search(r"\bSOCKSProxy\s*:\s*(\S+)", proxy_txt)
                     m_socks_port = re.search(r"\bSOCKSPort\s*:\s*(\d+)", proxy_txt)
                     if m_socks_en and m_socks_host and m_socks_port:
                         env["GFLOW_CLI_BROWSER_PROXY"] = f"socks5://{m_socks_host.group(1)}:{m_socks_port.group(1)}"
+        # 当已有 HTTP/HTTPS 代理时，移除 socks* ALL_PROXY，避免 httpx 无 socksio 时抛出 ImportError
+        has_http_proxy = bool(
+            env.get("HTTP_PROXY") or env.get("HTTPS_PROXY") or env.get("http_proxy") or env.get("https_proxy")
+        )
+        if has_http_proxy:
+            for k in ("ALL_PROXY", "all_proxy"):
+                if str(env.get(k) or "").lower().startswith("socks"):
+                    env.pop(k, None)
         return env
 
     def _run_gflow_cmd_with_drift_recovery(
@@ -675,6 +745,352 @@ class EdgeAgentRunner:
                     raise RuntimeError(err_msg)
                 raise RuntimeError(err_msg or "gflow image 生成失败")
 
+    @staticmethod
+    def _validate_profile_name(profile: str) -> str:
+        name = (profile or "").strip()
+        if not name:
+            return ""
+        if not _SAFE_PROFILE_RE.fullmatch(name):
+            raise RuntimeError("Profile 名称仅支持字母、数字、点、下划线和连字符（1~40 字符）")
+        return name
+
+    @staticmethod
+    def _parse_json_payload(raw_text: str) -> Any:
+        txt = (raw_text or "").strip()
+        if not txt:
+            return None
+        try:
+            return json.loads(txt)
+        except Exception:
+            pass
+        # 容错：部分 CLI 版本可能在 JSON 前后附带日志行
+        for start_ch, end_ch in (("[", "]"), ("{", "}")):
+            s = txt.find(start_ch)
+            e = txt.rfind(end_ch)
+            if s != -1 and e > s:
+                try:
+                    return json.loads(txt[s : e + 1])
+                except Exception:
+                    continue
+        return None
+
+    def _inspect_gflow_auth_status_sync(self, include_credits: bool = False) -> dict[str, Any]:
+        """在本机只读探测 gflow-cli 安装态、Profile 列表、会话有效性与可选积分余额（不弹出浏览器）。"""
+        checked_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            return {
+                "installed": False,
+                "auth_ok": False,
+                "bin_path": "",
+                "active_profile": "",
+                "active_account": "",
+                "profiles": [],
+                "credits": None,
+                "message": "本机未检测到 gflow-cli，请先执行 uv tool install gflow-cli 安装",
+                "checked_at": checked_at,
+            }
+
+        gflow_env = self._build_gflow_env()
+        profiles: list[dict[str, Any]] = []
+        active_profile = ""
+        active_account = ""
+
+        try:
+            r_list = subprocess.run(
+                [gflow_bin, "auth", "list", "--json"],
+                env=gflow_env,
+                capture_output=True,
+                text=True,
+                timeout=12,
+                check=False,
+            )
+            parsed = self._parse_json_payload(r_list.stdout)
+            raw_items = parsed if isinstance(parsed, list) else (parsed.get("profiles") if isinstance(parsed, dict) else [])
+            if isinstance(raw_items, list):
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        continue
+                    pname = str(item.get("name") or item.get("profile") or "").strip()
+                    if not pname:
+                        continue
+                    acc = str(item.get("google_account") or item.get("account") or item.get("email") or "").strip()
+                    is_def = bool(item.get("is_default"))
+                    p_obj = {
+                        "name": pname,
+                        "google_account": acc,
+                        "is_default": is_def,
+                        "cookies_present": bool(item.get("cookies_present", True)),
+                        "last_used_at": item.get("last_used_at"),
+                        "credits": None,
+                    }
+                    profiles.append(p_obj)
+                    if is_def:
+                        active_profile = pname
+                        active_account = acc
+            if not active_profile and profiles:
+                active_profile = profiles[0]["name"]
+                active_account = profiles[0]["google_account"]
+        except Exception as exc:
+            return {
+                "installed": True,
+                "auth_ok": False,
+                "bin_path": gflow_bin,
+                "active_profile": "",
+                "active_account": "",
+                "profiles": [],
+                "credits": None,
+                "message": f"读取本机 gflow 账号列表失败: {str(exc)[:180]}",
+                "checked_at": checked_at,
+            }
+
+        if not profiles:
+            return {
+                "installed": True,
+                "auth_ok": False,
+                "bin_path": gflow_bin,
+                "active_profile": "",
+                "active_account": "",
+                "profiles": [],
+                "credits": None,
+                "message": "gflow-cli 已就绪，尚未登录 Google Flow 账号，请点击「一键登录 Google Flow」",
+                "checked_at": checked_at,
+            }
+
+        # 核验当前默认 Profile 会话是否真实有效（零积分消耗，不启动浏览器）
+        auth_ok = False
+        status_msg = ""
+        try:
+            st_cmd = [gflow_bin, "auth", "status"]
+            if active_profile:
+                st_cmd.extend(["--profile", active_profile])
+            r_st = subprocess.run(
+                st_cmd,
+                env=gflow_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            st_out = ((r_st.stdout or "") + "\n" + (r_st.stderr or "")).strip()
+            if r_st.returncode == 0:
+                auth_ok = True
+                m_email = re.search(r"verified as\s+([^\s]+@[^\s,;]+?)(?:\.(?=\s|$)|(?=\s|$))", st_out, flags=re.IGNORECASE)
+                if m_email and not active_account:
+                    active_account = m_email.group(1).strip()
+                    for p in profiles:
+                        if p["name"] == active_profile and not p.get("google_account"):
+                            p["google_account"] = active_account
+                status_msg = f"本机 Google Flow 已登录（账号：{active_account or active_profile}）"
+            else:
+                auth_ok = False
+                tail_lines = " ".join(ln.strip() for ln in st_out.splitlines()[-3:] if ln.strip())
+                status_msg = f"本机 Google Flow 会话校验未通过：{tail_lines[:180] or '请重新登录'}"
+        except Exception as exc:
+            auth_ok = False
+            status_msg = f"校验本机 Google Flow 登录态超时或异常: {str(exc)[:160]}"
+
+        credits_val: int | float | None = None
+        if include_credits and auth_ok:
+            try:
+                cr_cmd = [gflow_bin, "credits", "user", "--json"]
+                if active_profile:
+                    cr_cmd.extend(["--profile", active_profile])
+                r_cr = subprocess.run(
+                    cr_cmd,
+                    env=gflow_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=25,
+                    check=False,
+                )
+                cr_parsed = self._parse_json_payload(r_cr.stdout)
+                if isinstance(cr_parsed, dict):
+                    val = cr_parsed.get("credits")
+                    if val is None:
+                        val = cr_parsed.get("balance")
+                    if val is None:
+                        val = cr_parsed.get("remaining_credits")
+                    if isinstance(val, (int, float)):
+                        credits_val = val
+                        for p in profiles:
+                            if p["name"] == active_profile:
+                                p["credits"] = val
+                elif isinstance(cr_parsed, list):
+                    for ci in cr_parsed:
+                        if not isinstance(ci, dict):
+                            continue
+                        cname = str(ci.get("profile") or ci.get("name") or "").strip()
+                        val = ci.get("credits", ci.get("balance", ci.get("remaining_credits")))
+                        if cname and isinstance(val, (int, float)):
+                            for p in profiles:
+                                if p["name"] == cname:
+                                    p["credits"] = val
+                            if cname == active_profile:
+                                credits_val = val
+            except Exception as exc:
+                logger.debug("读取本机 gflow credits 失败（忽略不影响主状态）: %s", exc)
+
+        return {
+            "installed": True,
+            "auth_ok": auth_ok,
+            "bin_path": gflow_bin,
+            "active_profile": active_profile,
+            "active_account": active_account,
+            "profiles": profiles,
+            "credits": credits_val,
+            "message": status_msg,
+            "checked_at": checked_at,
+        }
+
+    async def inspect_gflow_auth_status(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        include_credits = bool((payload or {}).get("include_credits", True))
+        return await asyncio.to_thread(self._inspect_gflow_auth_status_sync, include_credits)
+
+    async def execute_gflow_auth_login(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """在客户本机拉起真实 Chrome 窗口执行 `gflow auth login --browser chrome`。"""
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            raise RuntimeError("客户本机未安装 gflow-cli，请先执行 uv tool install gflow-cli")
+
+        profile = self._validate_profile_name(str(payload.get("profile") or ""))
+        browser = str(payload.get("browser") or "chrome").strip().lower()
+        if browser not in ("chrome", "auto", "internal"):
+            browser = "chrome"
+        account = str(payload.get("account") or "").strip()
+        set_default = bool(payload.get("set_default", True))
+        timeout_sec = max(30, min(300, int(payload.get("timeout_sec") or 180)))
+
+        cmd = [gflow_bin, "auth", "login", "--browser", browser]
+        if profile:
+            cmd.extend(["--profile", profile])
+        if account:
+            cmd.extend(["--account", account])
+
+        gflow_env = self._build_gflow_env()
+        async with self._gflow_lock:
+            logger.info("收到云端指令，正在本机唤起浏览器执行 Google Flow 登录: profile=%s browser=%s", profile or "default", browser)
+            try:
+                res = await asyncio.to_thread(
+                    subprocess.run,
+                    cmd,
+                    env=gflow_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_sec,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                st = await asyncio.to_thread(self._inspect_gflow_auth_status_sync, False)
+                return {
+                    **st,
+                    "login_ok": False,
+                    "error": f"等待本机浏览器完成 Google Flow 登录超时（>{timeout_sec}s），请在弹出窗口完成登录后重试",
+                }
+
+            combined = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+            if res.returncode == 0 and profile and set_default:
+                await asyncio.to_thread(
+                    subprocess.run,
+                    [gflow_bin, "auth", "use", profile],
+                    env=gflow_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+            st = await asyncio.to_thread(self._inspect_gflow_auth_status_sync, True)
+            if res.returncode != 0:
+                return {
+                    **st,
+                    "login_ok": False,
+                    "error": f"Google Flow 登录未完成 (exit={res.returncode}): {combined[-260:]}",
+                }
+            return {
+                **st,
+                "login_ok": bool(st.get("auth_ok", True)),
+                "detail": combined[-260:],
+            }
+
+    async def execute_gflow_auth_renew(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """无头刷新本机已保存的 Google Flow 会话 Cookie（零积分消耗）。"""
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            raise RuntimeError("客户本机未安装 gflow-cli")
+        profile = self._validate_profile_name(str(payload.get("profile") or ""))
+        cmd = [gflow_bin, "auth", "renew", "--json"]
+        if profile:
+            cmd.extend(["--profile", profile])
+        else:
+            cmd.append("--all")
+        gflow_env = self._build_gflow_env()
+        async with self._gflow_lock:
+            res = await asyncio.to_thread(
+                subprocess.run,
+                cmd,
+                env=gflow_env,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+            st = await asyncio.to_thread(self._inspect_gflow_auth_status_sync, True)
+            combined = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+            return {
+                **st,
+                "renew_ok": res.returncode == 0 and bool(st.get("auth_ok")),
+                "detail": combined[-260:],
+            }
+
+    async def execute_gflow_auth_use(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """切换本机默认使用的 Google Flow Profile。"""
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            raise RuntimeError("客户本机未安装 gflow-cli")
+        profile = self._validate_profile_name(str(payload.get("profile") or ""))
+        if not profile:
+            raise RuntimeError("缺少要切换的 profile 名称")
+        gflow_env = self._build_gflow_env()
+        async with self._gflow_lock:
+            res = await asyncio.to_thread(
+                subprocess.run,
+                [gflow_bin, "auth", "use", profile],
+                env=gflow_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if res.returncode != 0:
+                combined = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+                raise RuntimeError(f"切换 Profile 失败: {combined[:220]}")
+            return await asyncio.to_thread(self._inspect_gflow_auth_status_sync, True)
+
+    async def execute_gflow_auth_logout(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """登出并删除指定 Google Flow Profile 的本地会话。"""
+        gflow_bin = self._resolve_gflow_bin()
+        if not gflow_bin:
+            raise RuntimeError("客户本机未安装 gflow-cli")
+        profile = self._validate_profile_name(str(payload.get("profile") or ""))
+        cmd = [gflow_bin, "auth", "logout"]
+        if profile:
+            cmd.extend(["--profile", profile])
+        gflow_env = self._build_gflow_env()
+        async with self._gflow_lock:
+            res = await asyncio.to_thread(
+                subprocess.run,
+                cmd,
+                env=gflow_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if res.returncode != 0:
+                combined = ((res.stderr or "") + "\n" + (res.stdout or "")).strip()
+                raise RuntimeError(f"退出 Google Flow 账号失败: {combined[:220]}")
+            return await asyncio.to_thread(self._inspect_gflow_auth_status_sync, False)
+
     async def handle_rpc_request(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
         """分发处理云端下发的实时边端 RPC 指令。"""
         if action == "cliproxy_http":
@@ -683,6 +1099,16 @@ class EdgeAgentRunner:
             return await self.execute_gflow_video(payload)
         if action == "gflow_generate_image":
             return await self.execute_gflow_image(payload)
+        if action == "gflow_auth_status":
+            return await self.inspect_gflow_auth_status(payload)
+        if action == "gflow_auth_login":
+            return await self.execute_gflow_auth_login(payload)
+        if action == "gflow_auth_renew":
+            return await self.execute_gflow_auth_renew(payload)
+        if action == "gflow_auth_use":
+            return await self.execute_gflow_auth_use(payload)
+        if action == "gflow_auth_logout":
+            return await self.execute_gflow_auth_logout(payload)
         if action == "health_check":
             gb = self._resolve_gflow_bin()
             return {
@@ -706,6 +1132,23 @@ class EdgeAgentRunner:
             ws_base = "ws://" + base
         return f"{ws_base}/api/edge/ws?token={quote(self.edge_token, safe='')}"
 
+    @staticmethod
+    def _build_ws_connect_kwargs(connect_fn: Any, ssl_ctx: ssl.SSLContext | None) -> dict[str, Any]:
+        """兼容新旧版本 websockets 库：仅在 connect 支持 proxy 参数时显式传 proxy=None。"""
+        kwargs: dict[str, Any] = {
+            "ssl": ssl_ctx,
+            "max_size": 50 * 1024 * 1024,
+            "ping_interval": 25,
+            "ping_timeout": 25,
+        }
+        try:
+            params = inspect.signature(connect_fn).parameters
+            if "proxy" in params:
+                kwargs["proxy"] = None
+        except Exception:
+            pass
+        return kwargs
+
     async def run_ws_rpc_loop(self) -> None:
         """维持与云端中心平台的 WSS 加密长连接，实时承接本机 CLIProxy / Flow 指令。"""
         import websockets
@@ -724,14 +1167,8 @@ class EdgeAgentRunner:
                         ssl_ctx = ssl.create_default_context(cafile=certifi.where())
                     except Exception:
                         ssl_ctx = ssl.create_default_context()
-                async with websockets.connect(
-                    ws_url,
-                    proxy=None,
-                    ssl=ssl_ctx,
-                    max_size=50 * 1024 * 1024,
-                    ping_interval=25,
-                    ping_timeout=25,
-                ) as ws:
+                connect_kwargs = self._build_ws_connect_kwargs(websockets.connect, ssl_ctx)
+                async with websockets.connect(ws_url, **connect_kwargs) as ws:
                     send_lock = asyncio.Lock()
 
                     async def _send_json(obj: dict[str, Any]) -> None:
@@ -770,6 +1207,15 @@ class EdgeAgentRunner:
                                     msg.get("machine_id"),
                                     self.cliproxy_base,
                                 )
+
+                                async def _push_initial_gflow_status() -> None:
+                                    try:
+                                        st = await self.inspect_gflow_auth_status({"include_credits": False})
+                                        await _send_json({"type": "gflow_status_report", "status": st})
+                                    except Exception as st_exc:
+                                        logger.debug("初始化上报 gflow 状态失败: %s", st_exc)
+
+                                asyncio.create_task(_push_initial_gflow_status())
                             elif mtype == "rpc_request":
                                 req_id = str(msg.get("req_id") or "")
                                 action = str(msg.get("action") or "")
@@ -793,6 +1239,17 @@ async def _run_loop(args: argparse.Namespace) -> int:
         cliproxy_key=args.cliproxy_key,
         gflow_bin=args.gflow_bin,
     )
+    if args.pair_code:
+        try:
+            paired = await runner.pair_with_server(args.pair_code, node_name=args.node_name)
+        except Exception as exc:
+            logger.error("%s", exc)
+            return 1
+        logger.info(
+            "本机已通过配对码绑定成功: client_id=%s machine_id=%s",
+            paired.get("client_id"),
+            runner.machine_id,
+        )
     logger.info(
         "Mac mini 轻节点启动: machine_id=%s server=%s vault=%s cliproxy=%s",
         runner.machine_id,
@@ -820,6 +1277,8 @@ async def _run_loop(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="客户 Mac mini 轻量边端执行器（零平台源码）")
     parser.add_argument("--server", required=True, help="己方中心平台地址（如 https://video.fckvip.cn）")
+    parser.add_argument("--pair-code", default="", help="可选：Web 端生成的 6 位配对码（首次绑定免管理员手动登记）")
+    parser.add_argument("--node-name", default="", help="可选：本机节点显示名称（配合 --pair-code 使用）")
     parser.add_argument("--license", default="", help="可选：硬件绑定 license.lic 文件路径")
     parser.add_argument("--vault-dir", default="~/AIVF_ClientVault", help="客户私有视频与素材本地存储目录")
     parser.add_argument("--cliproxy-base", default="", help="本机 CLIProxy 地址（默认 http://127.0.0.1:8317/v1）")

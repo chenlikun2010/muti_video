@@ -190,6 +190,7 @@ _AUTH_EXEMPT_EXACT_PATHS = {
     "/api/auth/me",
     "/api/license/status",
     "/api/edge/heartbeat",
+    "/api/edge/pair/claim",
     "/api/edge/claim",
     "/api/edge/artifacts",
     "/api/edge/ws",

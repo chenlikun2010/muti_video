@@ -50,6 +50,9 @@ class SkillRegistry:
             skill_dir = skill_md.parent
             raw = skill_md.read_text(encoding="utf-8")
             meta, body = _parse_frontmatter(raw)
+            metadata = meta.get("metadata") or {}
+            video_meta = (metadata.get("video_skill") or {}) if isinstance(metadata, dict) else {}
+            app_meta = {**meta, **video_meta} if isinstance(video_meta, dict) else meta
             name = str(meta.get("name") or skill_dir.name).strip()
             refs_dir = skill_dir / "references"
             scripts_dir = skill_dir / "scripts"
@@ -58,11 +61,11 @@ class SkillRegistry:
 
             found[name] = VideoSkill(
                 name=name,
-                title=str(meta.get("title") or name),
-                mode=str(meta.get("mode") or ("drama_story" if "drama" in name else "standard_ecom")),
+                title=str(app_meta.get("title") or name),
+                mode=str(app_meta.get("mode") or ("drama_story" if "drama" in name else "standard_ecom")),
                 description=str(meta.get("description") or "").strip(),
-                triggers=[str(t).strip().lower() for t in (meta.get("triggers") or []) if str(t).strip()],
-                default_config=meta.get("default_config") or {},
+                triggers=[str(t).strip().lower() for t in (app_meta.get("triggers") or []) if str(t).strip()],
+                default_config=app_meta.get("default_config") or {},
                 instructions=body,
                 skill_dir=skill_dir,
                 reference_files=ref_files,
@@ -125,6 +128,10 @@ class SkillRegistry:
         is_ecom_intent = has_product or any(k in lower_prompt for k in ecom_cues)
         is_laoli_intent = any(k in lower_prompt for k in laoli_ad_cues)
         is_story_intent = any(k in lower_prompt for k in story_cues)
+
+        tk_intent = any(k in lower_prompt for k in ("tk", "tiktok", "英文带货", "实拍带货"))
+        if tk_intent and is_ecom_intent and not is_story_intent and "tiktok-product-video" in skills:
+            return skills["tiktok-product-video"]
 
         # -1) 素材智能剪辑强触发（导入实拍/口播视频 + 产品描述 -> 脚本 & EDL 智能精剪）
         if is_smart_edit_intent and "smart-video-editing" in skills:

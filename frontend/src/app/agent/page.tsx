@@ -33,6 +33,7 @@ import {
   AgentChatMessage,
   AgentQuestion,
   AgentReferenceImage,
+  AgentReferenceVideo,
   AgentRun,
   api,
   mediaUrl,
@@ -52,6 +53,11 @@ const REF_KIND_LABELS: Record<AgentReferenceImage["kind"], string> = {
 };
 
 const STORY_STARTERS = [
+  {
+    title: "TK 英文实拍带货 · 自然流量 + 广告版（时长自适应）",
+    tag: "tiktok-product-video",
+    prompt: "使用 tiktok-product-video，根据商品资料和实拍图制作 TK 英文带货视频。如果我附了使用视频，可选取合适的片段一起剪辑。按商品卖点与内容节奏自适应决定最佳时长（输出自然流量种草版和快节奏广告版），包含自然英文配音、字幕、封面和英文发布文案。只使用原图原片，不写未经确认的价格。",
+  },
   {
     title: "动效发布片 · 产品功能与品牌介绍",
     tag: "huashu-motion",
@@ -140,6 +146,8 @@ export default function ConversationalSkillAgentPage() {
   const [companyName, setCompanyName] = useState<string>("");
   const [productName, setProductName] = useState<string>("");
   const [uploadedRefs, setUploadedRefs] = useState<AgentReferenceImage[]>([]);
+  const [uploadedVideos, setUploadedVideos] = useState<AgentReferenceVideo[]>([]);
+  const videoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingRefs, setUploadingRefs] = useState<boolean>(false);
   const [ttsEngine, setTtsEngine] = useState<"edge_tts" | "gemini_tts" | "minimax_tts">("edge_tts");
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -165,6 +173,7 @@ export default function ConversationalSkillAgentPage() {
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const activeRun = runs.find((r) => r.id === activeRunId) || null;
+  const realProductSkill = (activeRun?.selected_skill || skillName) === "tiktok-product-video";
 
   const refreshRuns = async () => {
     try {
@@ -220,6 +229,7 @@ export default function ConversationalSkillAgentPage() {
     setCompanyName("");
     setProductName("");
     setUploadedRefs([]);
+    setUploadedVideos([]);
     setErr("");
   };
 
@@ -271,6 +281,7 @@ export default function ConversationalSkillAgentPage() {
     !uploadingRefs &&
     Boolean(
       inputText.trim() ||
+        uploadedVideos.length > 0 ||
         uploadedRefs.length > 0 ||
         (!activeRun && (companyName.trim() || productName.trim() || productId))
     );
@@ -279,8 +290,8 @@ export default function ConversationalSkillAgentPage() {
     const text = (overrideText ?? inputText).trim();
     const hasContextToStart =
       !activeRun &&
-      (uploadedRefs.length > 0 || Boolean(companyName.trim()) || Boolean(productName.trim()) || Boolean(productId));
-    const hasReplyAssets = Boolean(activeRun) && uploadedRefs.length > 0;
+      (uploadedRefs.length > 0 || uploadedVideos.length > 0 || Boolean(companyName.trim()) || Boolean(productName.trim()) || Boolean(productId));
+    const hasReplyAssets = Boolean(activeRun) && (uploadedRefs.length > 0 || uploadedVideos.length > 0);
     if ((!text && !hasContextToStart && !hasReplyAssets) || busy || uploadingRefs) return;
     setErr("");
     setBusy(true);
@@ -294,12 +305,14 @@ export default function ConversationalSkillAgentPage() {
           company_name: companyName.trim(),
           product_name: productName.trim(),
           reference_images: uploadedRefs,
+          reference_videos: uploadedVideos,
           tts_engine: ttsEngine,
         });
         setRuns((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
         setActiveRunId(created.id);
         setInputText("");
         setUploadedRefs([]);
+        setUploadedVideos([]);
         setCompanyName("");
         setProductName("");
       } else {
@@ -307,10 +320,12 @@ export default function ConversationalSkillAgentPage() {
         const updated = await api.replyAgentSession(activeRun.id, {
           message: text,
           reference_images: uploadedRefs,
+          reference_videos: uploadedVideos,
         });
         setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
         setInputText("");
         setUploadedRefs([]);
+        setUploadedVideos([]);
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "发送失败，请稍后重试");
@@ -331,9 +346,13 @@ export default function ConversationalSkillAgentPage() {
       const updated = await api.replyAgentSession(activeRun.id, {
         answers: finalAnswers,
         message: inputText.trim(),
+        reference_images: uploadedRefs,
+        reference_videos: uploadedVideos,
       });
       setRuns((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setInputText("");
+      setUploadedRefs([]);
+      setUploadedVideos([]);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "提交确认失败");
     } finally {
@@ -495,6 +514,65 @@ export default function ConversationalSkillAgentPage() {
   };
 
   const renderArtifact = (msgId: string, art: { type: string; title: string; data: Record<string, unknown> }, idx: number) => {
+    if (art.type === "tiktok_product_plan") {
+      const cuts = art.data.cuts as Record<string, { duration_sec: number; scenes: Array<{ asset_id: string; headline: string; caption: string; narration: string; rotate180?: boolean }> }>;
+      const assets = art.data.assets as Array<{ id: string; url: string; type: string; label: string }>;
+      return (
+        <div key={idx} className="rounded-2xl border border-indigo-200 bg-white p-4 space-y-4">
+          <h3 className="font-semibold text-sm">{art.title} · 英文实拍脚本审核</h3>
+          {Object.entries(cuts || {}).map(([kind, cut]) => (
+            <div key={kind} className="space-y-2">
+              <h4 className="text-xs font-bold text-indigo-700">
+                {kind === "ad" ? `快节奏广告版（约 ${Math.round(cut.duration_sec)} 秒）` : `自然流量种草版（约 ${Math.round(cut.duration_sec)} 秒）`}
+              </h4>
+              {cut.scenes.map((scene, i) => {
+                const asset = assets?.find((a) => a.id === scene.asset_id);
+                return (
+                  <div key={i} className="flex gap-3 rounded-lg bg-slate-50 p-3 text-xs">
+                    {asset?.type === "still" ? (
+                      <img src={mediaUrl(asset.url)} alt={asset.label} className="w-20 h-24 object-contain bg-white shrink-0" style={{ transform: scene.rotate180 ? "rotate(180deg)" : undefined }} />
+                    ) : (
+                      asset && <video src={mediaUrl(asset.url)} controls className="w-24 shrink-0" />
+                    )}
+                    <div className="space-y-1">
+                      <b>{i + 1}. {scene.headline}</b>
+                      <p>字幕：{scene.caption}</p>
+                      <p>旁白：{scene.narration}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+          <p className="text-xs text-amber-800">请核对规格、原素材对应与图片方向；可在对话中修改脚本，确认后生成。默认不上价格。</p>
+        </div>
+      );
+    }
+    if (art.type === "tiktok_product_delivery") {
+      const deliveries = art.data.deliverables as Array<{ kind: string; label: string; video_url: string; preview_url: string; cover_url: string; contact_sheet_url: string; duration_sec: number }>;
+      return (
+        <div key={idx} className="rounded-2xl border border-emerald-200 bg-white p-4 space-y-4">
+          <h3 className="font-semibold text-sm">{art.title} · 英文实拍视频交付</h3>
+          <div className="grid gap-4 md:grid-cols-2">
+            {deliveries?.map((d) => (
+              <div key={d.kind} className="space-y-2">
+                <p className="text-xs font-semibold">{d.label} · {d.duration_sec}s</p>
+                <video controls src={mediaUrl(d.video_url)} poster={mediaUrl(d.cover_url)} className="w-full max-w-xs rounded-xl bg-black" />
+                <div className="flex flex-wrap gap-3 text-xs text-indigo-700">
+                  {[["1080p MP4", d.video_url], ["720p 预览", d.preview_url], ["封面", d.cover_url], ["逐场景接触表", d.contact_sheet_url]].map(([label, url]) => (
+                    <a key={label} href={mediaUrl(url)} download>{label}</a>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <a className="text-xs text-indigo-700 underline" href={mediaUrl(String(art.data.posting_pack_url || ""))} download>
+            下载英文发布文案、标签与旁白脚本
+          </a>
+          <p className="text-xs text-amber-800">音视频文件与时长已检查。发布前请检查接触表、Logo 方向和品牌读音，并核对商品链接与实时价格。</p>
+        </div>
+      );
+    }
     if (art.type === "beat_sheet") {
       const chars = (art.data.characters as PlanChar[]) || [];
       const segs = (art.data.segments as BeatSegment[]) || [];
@@ -1933,6 +2011,18 @@ export default function ConversationalSkillAgentPage() {
             className="max-w-4xl mx-auto rounded-2xl border border-slate-300 bg-white shadow-xs focus-within:border-indigo-500 transition-colors p-3 space-y-2.5"
           >
             {/* 已上传的产品图/公司图缩略图预览栏（可点击切换标签：产品图 / 公司实景 / 品牌Logo / 场景图） */}
+            {uploadedVideos.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {uploadedVideos.map((v) => (
+                  <span key={v.rel_path} className="rounded-lg bg-indigo-50 px-2 py-1 text-xs">
+                    实拍视频：{v.label}
+                    <button type="button" className="ml-2" onClick={() => setUploadedVideos((p) => p.filter((x) => x.rel_path !== v.rel_path))}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             {(uploadedRefs.length > 0 || (!activeRun && productId)) && (
               <div className="flex flex-wrap items-center gap-2 pb-1.5 border-b border-slate-100">
                 {uploadedRefs.map((ref) => (
@@ -2037,6 +2127,41 @@ export default function ConversationalSkillAgentPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-2">
                 {/* 随时可见的产品图 / 公司图上传按钮 */}
+                {(!activeRun || activeRun.selected_skill === "tiktok-product-video") && (
+                  <>
+                    <input
+                      ref={videoFileInputRef}
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/webm,.m4v,.mkv"
+                      multiple
+                      className="hidden"
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files || []).slice(0, 4 - uploadedVideos.length);
+                        if (!files.length) return;
+                        setUploadingRefs(true);
+                        setErr("");
+                        try {
+                          const rows = await api.uploadSmartEditMedia(files, "video");
+                          setUploadedVideos((p) => [...p, ...rows.map((r) => ({ rel_path: r.rel_path, url: r.url, label: r.filename }))]);
+                          if (!activeRun) setSkillName("tiktok-product-video");
+                        } catch (err) {
+                          setErr(err instanceof Error ? err.message : "视频上传失败");
+                        } finally {
+                          setUploadingRefs(false);
+                          if (videoFileInputRef.current) videoFileInputRef.current.value = "";
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={busy || uploadingRefs || uploadedVideos.length >= 4}
+                      onClick={() => videoFileInputRef.current?.click()}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                    >
+                      上传实拍视频（TK 英文）
+                    </button>
+                  </>
+                )}
                 <input
                   ref={refFileInputRef}
                   type="file"
@@ -2089,15 +2214,19 @@ export default function ConversationalSkillAgentPage() {
                         </option>
                       ))}
                     </select>
-                    <select
-                      value={ttsEngine}
-                      onChange={(e) => setTtsEngine(e.target.value as "edge_tts" | "gemini_tts" | "minimax_tts")}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700"
-                    >
-                      <option value="edge_tts">音频：原生人声优先（经济兜底配音 · 默认）</option>
-                      <option value="gemini_tts">兜底配音：细腻情感声线</option>
-                      <option value="minimax_tts">兜底配音：自然带货声线（可选）</option>
-                    </select>
+                    {realProductSkill ? (
+                      <span className="text-xs text-slate-500">英文配音：Edge TTS · 自动配乐</span>
+                    ) : (
+                      <select
+                        value={ttsEngine}
+                        onChange={(e) => setTtsEngine(e.target.value as "edge_tts" | "gemini_tts" | "minimax_tts")}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700"
+                      >
+                        <option value="edge_tts">音频：原生人声优先（经济兜底配音 · 默认）</option>
+                        <option value="gemini_tts">兜底配音：细腻情感声线</option>
+                        <option value="minimax_tts">兜底配音：自然带货声线（可选）</option>
+                      </select>
+                    )}
                   </>
                 )}
                 {activeRun && (

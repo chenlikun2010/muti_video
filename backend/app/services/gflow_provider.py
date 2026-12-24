@@ -119,11 +119,26 @@ def get_gflow_status_cached(ttl_sec: float = 45.0) -> dict[str, Any]:
     from app.services.edge_rpc_hub import edge_rpc_hub
 
     gflow_bin = resolve_gflow_bin()
-    if not gflow_bin and edge_rpc_hub.has_online_session():
+    edge_sess = edge_rpc_hub.resolve_session()
+    if not gflow_bin and edge_sess is not None:
+        reported = edge_sess.gflow_status
+        if isinstance(reported, dict):
+            return {
+                "installed": bool(reported.get("installed", True)),
+                "auth_ok": bool(reported.get("auth_ok", False)),
+                "bin_path": "edge_wss_mac_mini",
+                "machine_id": edge_sess.machine_id,
+                "active_profile": str(reported.get("active_profile") or ""),
+                "active_account": str(reported.get("active_account") or ""),
+                "credits": reported.get("credits"),
+                "profiles": reported.get("profiles") or [],
+                "message": str(reported.get("message") or "已连接客户本地轻节点"),
+            }
         return {
             "installed": True,
             "auth_ok": True,
             "bin_path": "edge_wss_mac_mini",
+            "machine_id": edge_sess.machine_id,
             "message": "已通过 WSS 边端通道连接客户 Mac mini 轻节点执行 Google Flow (gflow-cli)",
         }
 

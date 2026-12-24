@@ -208,19 +208,35 @@ def build_agent_card(base_url: str) -> dict[str, Any]:
             },
             {
                 "id": "ai_video_skill_agent",
-                "name": "AI 视频 Skill 对话 Agent（短剧 / 漫剧老李 / 电商 Skill 自动编排）",
+                "name": "AI 视频 Skill 对话 Agent（短剧 / 漫剧老李 / TK 英文实拍带货 / 电商 Skill 自动编排）",
                 "description": (
-                    "调用内置专业视频制作 Skill 库（short-drama-video、manju-laoli-skill 漫剧老李工业流水线、"
-                    "ecommerce-short-drama、ecommerce-product-showcase），支持纯故事创意无需商品图即可自动规划分镜、"
-                    "执行 5 项一致性审计并直出成片；也支持传 interactive=true 进行多轮对话式确认。"
+                    "调用内置专业视频制作 Skill 库（tiktok-product-video TK 英文实拍带货、short-drama-video、"
+                    "manju-laoli-skill 漫剧老李工业流水线、ecommerce-short-drama、ecommerce-product-showcase），"
+                    "支持纯故事创意或商品实拍图自动规划分镜并直出成片；也支持传 interactive=true 进行多轮对话式确认。"
                 ),
-                "tags": ["agent_skill", "Skill Agent", "漫剧老李", "雨夜捡猫", "剧情短片"],
+                "tags": ["agent_skill", "Skill Agent", "tiktok-product-video", "漫剧老李", "雨夜捡猫", "剧情短片"],
                 "examples": [
+                    "用 tiktok-product-video 根据商品实拍图制作 TK 英文带货视频（自然流量版 + 广告版，时长自适应）",
                     "用漫剧老李 Skill 帮我拍一集 35 秒的古风玄幻短剧《剑冢觉醒》",
                     "用 short-drama-video 帮我拍一条《雨夜捡猫》婆媳和解温情短剧",
                 ],
-                "inputModes": ["text/plain", "application/json", "image/jpeg", "image/png"],
-                "outputModes": ["video/mp4", "image/jpeg", "application/json"],
+                "inputModes": ["text/plain", "application/json", "image/jpeg", "image/png", "video/mp4"],
+                "outputModes": ["video/mp4", "image/jpeg", "text/plain", "application/json"],
+            },
+            {
+                "id": "tiktok_product_video",
+                "name": "TK 英文实拍带货视频（零 AI 重绘 · 时长自适应 · 双版本交付）",
+                "description": (
+                    "严格使用真实商品实拍图（可选实拍使用视频），结合英文商品资料自动撰写高转化英文带货脚本，"
+                    "根据内容节奏与自然英文语速自适应决定最佳时长（自然流量版 + 快节奏广告版），"
+                    "零 AI 改图/生图风险，交付 1080p 成片 MP4、720p 预览、封面图、逐场景接触表与英文发布文案。"
+                ),
+                "tags": ["tiktok", "tiktok-product-video", "TK英文带货", "实拍带货", "美区TikTok"],
+                "examples": [
+                    "用这些商品实拍图制作美区 TikTok 英文带货视频，输出自然流量版和快节奏广告版，附封面与英文发布文案",
+                ],
+                "inputModes": ["text/plain", "application/json", "image/jpeg", "image/png", "video/mp4"],
+                "outputModes": ["video/mp4", "image/jpeg", "text/plain", "application/json"],
             },
             {
                 "id": "smart_video_editing",
@@ -297,6 +313,7 @@ def build_grok_tools_schema(base_url: str) -> dict[str, Any]:
                                     "single_product_ugc",
                                     "product_short_drama",
                                     "ai_video_skill_agent",
+                                    "tiktok_product_video",
                                     "smart_video_editing",
                                 ],
                                 "description": "选择目标创作工作台",
@@ -371,6 +388,7 @@ def build_grok_tools_schema(base_url: str) -> dict[str, Any]:
                                 "type": "string",
                                 "enum": [
                                     "auto",
+                                    "tiktok-product-video",
                                     "short-drama-video",
                                     "manju-laoli-skill",
                                     "ecommerce-short-drama",
@@ -378,6 +396,12 @@ def build_grok_tools_schema(base_url: str) -> dict[str, Any]:
                                 ],
                                 "default": "auto",
                                 "description": "仅 ai_video_skill_agent 使用：指定具体 Skill 或 auto 自动路由",
+                            },
+                            "tiktok_cuts": {
+                                "type": "string",
+                                "enum": ["both", "organic", "ad"],
+                                "default": "both",
+                                "description": "仅 tiktok_product_video / tiktok-product-video 使用：both=自然流量+广告双版，organic=仅自然流量版，ad=仅快节奏广告版",
                             },
                             "auto_approve": {
                                 "type": "boolean",
@@ -508,6 +532,10 @@ def _infer_skill_id(text: str, data: dict[str, Any], has_images: bool, has_video
         "agent_skill": "ai_video_skill_agent",
         "ai_video_skill_agent": "ai_video_skill_agent",
         "skill_agent": "ai_video_skill_agent",
+        "tiktok_product_video": "tiktok_product_video",
+        "tiktok-product-video": "tiktok_product_video",
+        "tiktok_real_product": "tiktok_product_video",
+        "tk_real_product": "tiktok_product_video",
         "smart_edit": "smart_video_editing",
         "smart-edit": "smart_video_editing",
         "smart_video_edit": "smart_video_editing",
@@ -544,6 +572,8 @@ def _infer_skill_id(text: str, data: dict[str, Any], has_images: bool, has_video
         )
     ):
         return "smart_video_editing"
+    if any(k in low for k in ("tiktok-product-video", "tiktok_product_video", "tk英文带货", "tk 英文带货", "英文实拍带货")):
+        return "tiktok_product_video"
     if any(k in low for k in ("漫剧老李", "manju", "雨夜捡猫", "skill agent", "对话agent", "short-drama-video")):
         return "ai_video_skill_agent"
     if any(k in low for k in ("图文视频", "图文轮播", "slideshow", "卡片视频", "幻灯片")):
@@ -1165,19 +1195,78 @@ async def serialize_a2a_task(
         if qc_report.get("contact_sheet_url"):
             sheet_url = to_public_media_url(str(qc_report["contact_sheet_url"]), pub)
     elif run is not None:
-        qa = run.qa_report_json or {}
-        if qa.get("output_video_url"):
-            final_video_url = to_public_media_url(str(qa["output_video_url"]), pub)
-        elif qa.get("output_video_path"):
-            p = Path(str(qa["output_video_path"]))
-            storage = get_storage()
-            try:
-                rel = p.resolve().relative_to(storage.root_dir.resolve()).as_posix()
-                final_video_url = to_public_media_url(rel, pub)
-            except Exception:
-                pass
-        if qa.get("video_duration_sec") is not None:
-            final_duration = float(qa["video_duration_sec"])
+        qa = dict(run.qa_report_json or {})
+        deliverables = qa.get("deliverables")
+        if isinstance(deliverables, list) and deliverables:
+            public_deliverables: list[dict[str, Any]] = []
+            for d in deliverables:
+                if not isinstance(d, dict):
+                    continue
+                item = dict(d)
+                for url_key in ("video_url", "preview_url", "cover_url", "contact_sheet_url"):
+                    if item.get(url_key):
+                        item[url_key] = to_public_media_url(str(item[url_key]), pub)
+                public_deliverables.append(item)
+            primary = next((d for d in public_deliverables if d.get("kind") == "organic"), public_deliverables[0])
+            if primary.get("video_url"):
+                final_video_url = str(primary["video_url"])
+            if primary.get("duration_sec") is not None:
+                final_duration = float(primary["duration_sec"])
+            if primary.get("contact_sheet_url"):
+                sheet_url = str(primary["contact_sheet_url"])
+            qa["deliverables"] = public_deliverables
+            if qa.get("posting_pack_url"):
+                qa["posting_pack_url"] = to_public_media_url(str(qa["posting_pack_url"]), pub)
+            artifacts.append(
+                {
+                    "artifactId": f"{binding.a2a_task_id}-tiktok-deliverables",
+                    "name": "tiktok_deliverables",
+                    "description": "TK 英文实拍带货多版本成片、封面、接触表与英文发布文案清单",
+                    "parts": [
+                        {
+                            "kind": "data",
+                            "type": "data",
+                            "data": {
+                                "deliverables": public_deliverables,
+                                "posting_pack_url": qa.get("posting_pack_url"),
+                                "warnings": qa.get("warnings") or [],
+                            },
+                        }
+                    ],
+                }
+            )
+            if qa.get("posting_pack_url"):
+                artifacts.append(
+                    {
+                        "artifactId": f"{binding.a2a_task_id}-posting-pack",
+                        "name": "posting_pack",
+                        "description": "TK 英文发布文案、标签与旁白脚本",
+                        "parts": [
+                            {
+                                "kind": "file",
+                                "type": "file",
+                                "file": {
+                                    "name": "posting-pack.txt",
+                                    "mimeType": "text/plain",
+                                    "uri": str(qa["posting_pack_url"]),
+                                },
+                            }
+                        ],
+                    }
+                )
+        else:
+            if qa.get("output_video_url"):
+                final_video_url = to_public_media_url(str(qa["output_video_url"]), pub)
+            elif qa.get("output_video_path"):
+                p = Path(str(qa["output_video_path"]))
+                storage = get_storage()
+                try:
+                    rel = p.resolve().relative_to(storage.root_dir.resolve()).as_posix()
+                    final_video_url = to_public_media_url(rel, pub)
+                except Exception:
+                    pass
+            if qa.get("video_duration_sec") is not None:
+                final_duration = float(qa["video_duration_sec"])
         qc_report = qa
 
     if final_video_url:
@@ -1485,7 +1574,9 @@ async def _handle_existing_task_followup(
         run = await db.scalar(select(AgentRun).where(AgentRun.id == binding.agent_run_id))
         if run and run.status == "WAITING_CONFIRM":
             engine = ConversationalShortDramaEngine()
-            answers = data.get("answers") if isinstance(data.get("answers"), dict) else {}
+            answers = dict(data.get("answers") or {}) if isinstance(data.get("answers"), dict) else {}
+            if run.skill_mode == "tiktok_real_product" and data.get("tiktok_cuts") in ("both", "organic", "ad"):
+                answers["tiktok_cuts"] = str(data["tiktok_cuts"])
             if not answers and action == "approve":
                 # 自动采用每个待确认问题的推荐默认项
                 for q in (run.pending_questions_json or []):
@@ -1494,10 +1585,11 @@ async def _handle_existing_task_followup(
                     if qid and opts:
                         first_opt = opts[0]
                         answers[qid] = first_opt.get("value") if isinstance(first_opt, dict) else first_opt
+            reply_msg = "" if (run.skill_mode == "tiktok_real_product" and action == "approve" and answers) else (text or "确认方案，立即开始渲染成片")
             updated_run = await engine.handle_reply(
                 db=db,
                 run_id=run.id,
-                message=text or "确认方案，立即开始渲染成片",
+                message=reply_msg,
                 answers=answers,
                 sync=bool(data.get("sync", False)),
             )
@@ -1892,20 +1984,73 @@ async def handle_a2a_message_send(
         smart_edit_job_id = sjob.id
 
     # ------------------------------------------------------------------
-    # Skill 5: AI 视频 Skill 对话 Agent (ai_video_skill_agent)
+    # ------------------------------------------------------------------
+    # Skill 5: TK 英文实拍带货视频 (tiktok_product_video) 或 AI 视频 Skill 对话 Agent (ai_video_skill_agent)
     # ------------------------------------------------------------------
     else:
-        skill_id = "ai_video_skill_agent"
         prompt_for_skill = str(data.get("prompt") or text or "").strip()
         if not prompt_for_skill:
             raise A2AError("调用 ai_video_skill_agent 必须提供故事创意或视频需求文本", code=-32602)
-        product, _, _ = await _ingest_a2a_product_and_assets(
-            db, prompt_for_skill, data, file_parts, require_image_asset=False
+        explicit_skill = "tiktok-product-video" if skill_id == "tiktok_product_video" else str(data.get("skill_name") or "auto").strip()
+        is_tiktok_skill = skill_id == "tiktok_product_video" or explicit_skill == "tiktok-product-video"
+        if not is_tiktok_skill and explicit_skill == "auto":
+            from app.services.skill_loader import SkillRegistry
+
+            routed_skill = SkillRegistry().route_skill(
+                prompt_for_skill,
+                explicit_skill="auto",
+                has_product=bool(data.get("product_id") or has_images),
+            )
+            if routed_skill.mode == "tiktok_real_product":
+                is_tiktok_skill = True
+
+        product, ref_video_url, _ = await _ingest_a2a_product_and_assets(
+            db, prompt_for_skill, data, file_parts, require_image_asset=is_tiktok_skill
         )
-        explicit_skill = str(data.get("skill_name") or "auto").strip()
         interactive = bool(data.get("interactive", False))
 
-        if interactive:
+        if is_tiktok_skill:
+            skill_id = "tiktok_product_video"
+            from app.services.tiktok_product_video import TikTokDraftUnavailable, TikTokProductEngine
+
+            ref_videos: list[dict[str, Any]] = []
+            if ref_video_url:
+                rel_v = ref_video_url[len("/media/"):] if ref_video_url.startswith("/media/") else ref_video_url
+                ref_videos.append({"rel_path": rel_v, "label": Path(rel_v).name})
+            if isinstance(data.get("reference_videos"), list):
+                for rv in data["reference_videos"]:
+                    if isinstance(rv, dict) and rv.get("rel_path"):
+                        ref_videos.append(rv)
+
+            tk_engine = TikTokProductEngine()
+            try:
+                run = await tk_engine.start_session(
+                    db=db,
+                    user_prompt=prompt_for_skill,
+                    product_id=product.id if product else None,
+                    company_name=str(data.get("company_name") or ""),
+                    product_name=str(data.get("product_name") or ""),
+                    reference_videos=ref_videos or None,
+                )
+            except TikTokDraftUnavailable as exc:
+                raise A2AError(str(exc), code=-32000) from exc
+            except ValueError as exc:
+                raise A2AError(str(exc), code=-32602) from exc
+
+            tiktok_cuts = str(data.get("tiktok_cuts") or "both").strip().lower()
+            if tiktok_cuts not in ("both", "organic", "ad"):
+                tiktok_cuts = "both"
+            if not interactive and auto_approve:
+                run = await tk_engine.handle_reply(
+                    db=db,
+                    run_id=run.id,
+                    answers={"tiktok_cuts": tiktok_cuts},
+                    sync=bool(data.get("sync", False)),
+                )
+            agent_run_id = run.id
+            video_task_id = run.task_id
+        elif interactive:
+            skill_id = "ai_video_skill_agent"
             # 交互式对话模式（Turn 1 返回 pending_questions，状态为 input-required）
             engine = ConversationalShortDramaEngine()
             run = await engine.start_session(
@@ -1918,6 +2063,7 @@ async def handle_a2a_message_send(
             agent_run_id = run.id
             video_task_id = run.task_id
         else:
+            skill_id = "ai_video_skill_agent"
             # 默认全自动无人值守直出模式（经由 VideoSkillAgent 路由 SKILL.md + 5 项一致性审计 + 派发底层 VideoTask）
             agent = VideoSkillAgent()
             run = await agent.start_run(

@@ -32,6 +32,7 @@ import {
   mediaUrl,
   Product,
 } from "@/lib/api";
+import { LocalGFlowModal } from "@/components/LocalGFlowModal";
 
 const PRODUCT_CATEGORIES = [
   { value: "automotive_care", label: "汽车清洁 / 汽配养护（洗车/镀膜/清洁喷雾）" },
@@ -62,6 +63,7 @@ export default function ClientsKnowledgePage() {
   const [sharedPolicies, setSharedPolicies] = useState<ClientKbDoc[]>([]);
   const [edgeNodes, setEdgeNodes] = useState<EdgeNodeInfo[]>([]);
   const [edgeJobs, setEdgeJobs] = useState<EdgeJobInfo[]>([]);
+  const [gflowModalOpen, setGflowModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"products" | "kb" | "stores" | "edge" | "policies" | "preflight">("products");
 
   // 绑定 Mac mini 轻节点表单
@@ -1069,6 +1071,34 @@ export default function ClientsKnowledgePage() {
 
           {activeTab === "edge" && selectedClient && (
             <div className="space-y-4">
+              {/* 客户端本地 Google Flow 自助配对与登录入口 */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-indigo-950">
+                    「{selectedClient.name}」本地 Google Flow 登录与额度接入
+                  </div>
+                  <div className="text-[11px] text-indigo-700">
+                    支持生成 6 位配对码自助连接本机、远程一键唤起本机 Chrome 登录 Google Flow、查看剩余积分与切换多账号。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGflowModalOpen(true)}
+                  className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                >
+                  管理 / 登录本地 Google Flow
+                </button>
+              </div>
+
+              <LocalGFlowModal
+                open={gflowModalOpen}
+                onClose={() => {
+                  setGflowModalOpen(false);
+                  loadEdgeData(selectedClient.id);
+                }}
+                clientId={selectedClient.id}
+              />
+
               {/* 绑定客户 Mac mini 轻节点 */}
               <form
                 onSubmit={async (e) => {

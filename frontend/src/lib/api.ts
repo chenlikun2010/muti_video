@@ -218,6 +218,12 @@ export interface AgentReferenceImage {
   height?: number;
 }
 
+export interface AgentReferenceVideo {
+  rel_path: string;
+  url: string;
+  label: string;
+}
+
 export interface AgentChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -622,6 +628,73 @@ export interface EdgeJobInfo {
   created_at?: string | null;
 }
 
+export interface EdgeGFlowProfile {
+  name: string;
+  google_account?: string;
+  is_default: boolean;
+  cookies_present?: boolean;
+  last_used_at?: string | null;
+  credits?: number | null;
+}
+
+export interface EdgeGFlowNodeSession {
+  client_id: number;
+  machine_id: string;
+  capabilities: string[];
+  connected_at: string;
+  last_pong_at: string;
+  gflow_status?: {
+    installed?: boolean;
+    auth_ok?: boolean;
+    active_profile?: string;
+    active_account?: string;
+    credits?: number | null;
+    profiles?: EdgeGFlowProfile[];
+    message?: string;
+    checked_at?: string;
+  } | null;
+}
+
+export interface EdgeGFlowStatusResponse {
+  online: boolean;
+  online_count: number;
+  installed: boolean;
+  auth_ok: boolean;
+  active_machine_id: string;
+  active_profile: string;
+  active_account: string;
+  credits?: number | null;
+  profiles: EdgeGFlowProfile[];
+  message: string;
+  checked_at?: string | null;
+  nodes: EdgeGFlowNodeSession[];
+}
+
+export interface EdgePairCodeResponse {
+  pair_code: string;
+  client_id: number;
+  client_name: string;
+  expires_in_sec: number;
+  expires_at: string;
+  cli_command: string;
+}
+
+export interface EdgeGFlowActionResponse {
+  machine_id: string;
+  client_id: number;
+  installed: boolean;
+  auth_ok: boolean;
+  active_profile?: string;
+  active_account?: string;
+  credits?: number | null;
+  profiles?: EdgeGFlowProfile[];
+  message?: string;
+  login_ok?: boolean;
+  renew_ok?: boolean;
+  error?: string;
+  detail?: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken();
   const headers = new Headers(init?.headers || {});
@@ -918,6 +991,7 @@ export const api = {
     company_name?: string;
     product_name?: string;
     reference_images?: AgentReferenceImage[];
+    reference_videos?: AgentReferenceVideo[];
     tts_engine?: "minimax_tts" | "gemini_tts" | "edge_tts";
   }) =>
     request<AgentRun>("/api/agent/sessions", {
@@ -931,6 +1005,7 @@ export const api = {
       message?: string;
       answers?: Record<string, string>;
       reference_images?: AgentReferenceImage[];
+      reference_videos?: AgentReferenceVideo[];
       sync?: boolean;
     }
   ) =>
@@ -1230,5 +1305,59 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+    }),
+
+  // 客户本地 Google Flow 配对与登录管理
+  createEdgePairCode: (body?: { client_id?: number | null; local_storage_policy?: "local_only" | "sync_preview" }) =>
+    request<EdgePairCodeResponse>("/api/edge/pair/create", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }),
+  getEdgeGFlowStatus: (params?: {
+    client_id?: number | null;
+    machine_id?: string;
+    refresh?: boolean;
+    include_credits?: boolean;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.client_id != null) q.set("client_id", String(params.client_id));
+    if (params?.machine_id) q.set("machine_id", params.machine_id);
+    if (params?.refresh) q.set("refresh", "true");
+    if (params?.include_credits) q.set("include_credits", "true");
+    const qs = q.toString();
+    return request<EdgeGFlowStatusResponse>(`/api/edge/gflow/status${qs ? `?${qs}` : ""}`);
+  },
+  triggerEdgeGFlowLogin: (body?: {
+    client_id?: number | null;
+    machine_id?: string;
+    profile?: string;
+    browser?: "chrome" | "auto" | "internal";
+    account?: string;
+    set_default?: boolean;
+    timeout_sec?: number;
+  }) =>
+    request<EdgeGFlowActionResponse>("/api/edge/gflow/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }),
+  renewEdgeGFlowAuth: (body?: { client_id?: number | null; machine_id?: string; profile?: string }) =>
+    request<EdgeGFlowActionResponse>("/api/edge/gflow/renew", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }),
+  useEdgeGFlowProfile: (body: { client_id?: number | null; machine_id?: string; profile: string }) =>
+    request<EdgeGFlowActionResponse>("/api/edge/gflow/use-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  logoutEdgeGFlowProfile: (body?: { client_id?: number | null; machine_id?: string; profile?: string }) =>
+    request<EdgeGFlowActionResponse>("/api/edge/gflow/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
     }),
 };

@@ -44,6 +44,7 @@ class ConnectedEdgeSession:
     connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     last_pong_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     capabilities: list[str] = field(default_factory=list)
+    gflow_status: dict[str, Any] | None = None
 
 
 class EdgeRPCHub:
@@ -158,11 +159,12 @@ class EdgeRPCHub:
         sessions = self._eligible_sessions(client_id=client_id, caller_role=caller_role)
         is_gflow = action.startswith("gflow_")
 
-        def _key(s: ConnectedEdgeSession) -> tuple[int, int, float, float]:
+        def _key(s: ConnectedEdgeSession) -> tuple[int, int, int, float, float]:
             cooled = self._node_cooldown.get((s.machine_id, action), 0.0) > now
+            auth_bad = is_gflow and isinstance(s.gflow_status, dict) and (s.gflow_status.get("auth_ok") is False)
             inflight = self._node_gflow_inflight.get(s.machine_id, 0) if is_gflow else 0
             last_end = self._node_last_gflow_end.get(s.machine_id, 0.0) if is_gflow else 0.0
-            return (1 if cooled else 0, inflight, last_end, -s.last_pong_at.timestamp())
+            return (1 if cooled else 0, 1 if auth_bad else 0, inflight, last_end, -s.last_pong_at.timestamp())
 
         return sorted(sessions, key=_key)
 
@@ -265,6 +267,51 @@ class EdgeRPCHub:
     def has_online_session(self, client_id: int | None = None, caller_role: str | None = None) -> bool:
         return self.resolve_session(client_id=client_id, caller_role=caller_role) is not None
 
+    def update_gflow_status(self, client_id: int, machine_id: str, status: dict[str, Any]) -> None:
+        sess = (self._sessions.get(int(client_id)) or {}).get(machine_id)
+        if not sess or not isinstance(status, dict):
+            return
+        sess.gflow_status = dict(status)
+        if status.get("auth_ok") is True:
+            self.clear_node_failure(machine_id, "gflow_generate_video")
+            self.clear_node_failure(machine_id, "gflow_generate_image")
+
+    def resolve_machine_session(
+        self,
+        machine_id: str | None = None,
+        *,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+    ) -> ConnectedEdgeSession | None:
+        sessions = self._eligible_sessions(client_id=client_id, caller_role=caller_role)
+        if not sessions:
+            return None
+        if machine_id:
+            for s in sessions:
+                if s.machine_id == machine_id:
+                    return s
+            return None
+        return max(sessions, key=lambda s: s.last_pong_at)
+
+    async def call_machine(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        machine_id: str | None = None,
+        client_id: int | None = None,
+        caller_role: str | None = None,
+        timeout_sec: float = 180.0,
+    ) -> tuple[ConnectedEdgeSession, dict[str, Any]]:
+        session = self.resolve_machine_session(machine_id=machine_id, client_id=client_id, caller_role=caller_role)
+        if session is None:
+            raise EdgeRPCError("当前客户无在线本地轻节点（请先启动本地轻助手并完成配对）")
+        data = await self._call_session(session, action, payload, timeout_sec=timeout_sec)
+        if action in ("gflow_auth_status", "gflow_auth_login", "gflow_auth_renew", "gflow_auth_use", "gflow_auth_logout"):
+            if isinstance(data, dict) and "installed" in data:
+                self.update_gflow_status(session.client_id, session.machine_id, data)
+        return session, data
+
     def list_online_summary(self, client_id: int | None = None) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
         for cid, bucket in self._sessions.items():
@@ -278,6 +325,7 @@ class EdgeRPCHub:
                         "capabilities": sess.capabilities,
                         "connected_at": sess.connected_at.isoformat(),
                         "last_pong_at": sess.last_pong_at.isoformat(),
+                        "gflow_status": sess.gflow_status,
                     }
                 )
         return rows
@@ -286,6 +334,12 @@ class EdgeRPCHub:
         msg_type = str(msg.get("type") or "")
         if msg_type == "ping":
             self.touch(client_id, machine_id)
+            return
+        if msg_type == "gflow_status_report":
+            self.touch(client_id, machine_id)
+            st = msg.get("status")
+            if isinstance(st, dict):
+                self.update_gflow_status(client_id, machine_id, st)
             return
         if msg_type == "rpc_response":
             self.touch(client_id, machine_id)

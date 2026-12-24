@@ -342,6 +342,12 @@ class AgentReferenceImageItem(BaseModel):
     kind: str = Field(default="product", pattern="^(product|company|logo|scene|other)$")
 
 
+class AgentReferenceVideoItem(BaseModel):
+    rel_path: str = Field(..., min_length=1)
+    label: str = Field(default="", max_length=128)
+    url: str = ""
+
+
 class AgentSessionCreate(BaseModel):
     user_prompt: str = Field(default="", description="自然语言故事创意或产品/公司视频需求（若已上传图片或填写公司/产品名可简写）")
     skill_name: str = Field(default="auto", description="auto 自动路由，或指定 Skill")
@@ -353,6 +359,7 @@ class AgentSessionCreate(BaseModel):
         description="直接上传的产品图/公司图/Logo参考图列表",
     )
     tts_engine: str = Field(default="auto", pattern="^(auto|minimax_tts|gemini_tts|edge_tts)$")
+    reference_videos: list[AgentReferenceVideoItem] = Field(default_factory=list)
 
 
 class AgentSessionReply(BaseModel):
@@ -363,6 +370,7 @@ class AgentSessionReply(BaseModel):
         description="会话中追加上传的产品/公司参考图",
     )
     sync: bool = Field(default=False, description="是否同步等待渲染完成（默认后台异步执行，测试可设 true）")
+    reference_videos: list[AgentReferenceVideoItem] = Field(default_factory=list)
 
 
 class ShotReworkRequest(BaseModel):

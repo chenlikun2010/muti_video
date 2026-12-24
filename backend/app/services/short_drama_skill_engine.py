@@ -1312,6 +1312,7 @@ class ConversationalShortDramaEngine:
         company_name: str = "",
         product_name: str = "",
         reference_images: list[dict[str, Any]] | None = None,
+        reference_videos: list[dict[str, Any]] | None = None,
     ) -> AgentRun:
         """Turn 1：零视频/零生图扣费筹备——加载产品/公司参考图并提取视觉 DNA、匹配 Skill、生成分镜、试配台词并实测 F0、发起交互确认。"""
         t0 = time.perf_counter()
@@ -1373,6 +1374,14 @@ class ConversationalShortDramaEngine:
             explicit_skill=skill_name,
             has_product=bool(product_id is not None or normalized_refs or resolved_product),
         )
+
+        if skill.mode == "tiktok_real_product":
+            from app.services.tiktok_product_video import TikTokProductEngine
+            return await TikTokProductEngine().start_session(
+                db, user_prompt=clean_prompt, product_id=product_id,
+                company_name=company_name, product_name=product_name,
+                reference_images=reference_images, reference_videos=reference_videos,
+            )
 
         if skill.mode == "motion_graphics":
             from app.services.motion_service import MotionEngine
@@ -1634,11 +1643,19 @@ class ConversationalShortDramaEngine:
         answers: dict[str, str] | None = None,
         reference_images: list[dict[str, Any]] | None = None,
         sync: bool = False,
+        reference_videos: list[dict[str, Any]] | None = None,
     ) -> AgentRun:
         """处理用户的选择卡片提交或自由文本修改意见（支持会话中追加产品/公司参考图），推进对话状态机。"""
         run = await db.scalar(select(AgentRun).where(AgentRun.id == run_id))
         if not run:
             raise ValueError("Agent 对话会话不存在")
+
+        if run.skill_mode == "tiktok_real_product":
+            from app.services.tiktok_product_video import TikTokProductEngine
+            return await TikTokProductEngine().handle_reply(
+                db, run_id, message=message, answers=answers,
+                reference_images=reference_images, reference_videos=reference_videos, sync=sync,
+            )
 
         answers = answers or {}
         message = (message or "").strip()
@@ -2703,6 +2720,8 @@ class ConversationalShortDramaEngine:
         run = await db.scalar(select(AgentRun).where(AgentRun.id == run_id))
         if not run:
             raise ValueError("会话不存在")
+        if run.skill_mode == "tiktok_real_product":
+            raise ValueError("请在对话中修改英文脚本并重新确认；实拍商品视频不使用 AI 重绘入口")
         plan = copy.deepcopy(run.plan_json or {})
         segments = plan.get("segments", [])
         target = next((s for s in segments if s["index"] == segment_index), None)
@@ -3548,6 +3567,10 @@ class ConversationalShortDramaEngine:
             raise ValueError("会话不存在")
         if run.status in ("RUNNING", "RENDERING"):
             raise ValueError("当前任务正在后台执行中，无需重复触发续跑")
+
+        if run.skill_mode == "tiktok_real_product":
+            from app.services.tiktok_product_video import TikTokProductEngine
+            return await TikTokProductEngine().resume(db, run_id, sync=sync)
 
         if run.skill_mode == "motion_graphics":
             from app.services.motion_service import MotionEngine

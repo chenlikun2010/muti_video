@@ -180,3 +180,54 @@ async def test_real_browser_render(tmp_path, monkeypatch, aspect, voice):
     assert report["duration_sec"] >= 3
     assert report["width"] == (1920 if aspect == "16:9" else 1080)
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("voice", ["yes", "no"])
+async def test_real_audio_mix_and_voice_pacing(tmp_path, monkeypatch, voice):
+    """Exercise the real FFmpeg graph with short speech and a long target slot."""
+    import app.services.motion_service as motion
+    import app.services.drama_audio_service as audio_service
+    from app.core.config import get_settings
+    monkeypatch.setenv("LOCAL_STORAGE_DIR", str(tmp_path / "storage"))
+    get_settings.cache_clear()
+    runtime = tmp_path / "runtime"
+    (runtime / "cli").mkdir(parents=True)
+    (runtime / "cli/om.js").touch()
+    (runtime / "fonts").mkdir()
+    (runtime / "fonts/NotoSansSC-500.woff").touch()
+    monkeypatch.setattr(motion, "RUNTIME", runtime)
+    real_command = motion.command
+
+    async def command(*args):
+        if args[0] == "node":
+            if args[2] == "new":
+                __import__('pathlib').Path(args[3]).mkdir(parents=True)
+            else:
+                project = __import__('pathlib').Path(args[3])
+                import re
+                duration = re.search(r'data-duration="([\d.]+)"', (project / "index.html").read_text())[1]
+                await real_command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=s=1920x1080:r=30", "-t", duration, "-c:v", "libx264", "-preset", "ultrafast", args[args.index("--out") + 1])
+            return ""
+        return await real_command(*args)
+
+    async def speech(*args):
+        await real_command("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=650:duration=1", str(args[-1]))
+        return 1.0, None, None
+
+    monkeypatch.setattr(motion, "command", command)
+    monkeypatch.setattr(audio_service, "synthesize_character_line", speech)
+    try:
+        report = await MotionEngine().render(SimpleNamespace(id=998, messages_json=[]), {
+            "script": normalize_script({"scenes": [{"title": "开场", "narration": "你好"}, {"title": "结尾", "narration": "再见"}]}, 20),
+            "config": {"aspect": "16:9", "voice": voice, "style": "dark"}, "brand_context": {},
+        })
+        assert report["passed"]
+        assert report["background_music"] == "warm_daily"
+        assert report["duration_sec"] == pytest.approx(2.533 if voice == "yes" else 20, abs=.1)
+        from app.services.storage import get_storage
+        output = next(get_storage().root_dir.rglob("v0.mp4"))
+        analysis = await real_command("ffmpeg", "-hide_banner", "-i", str(output), "-af", "silencedetect=noise=-50dB:d=0.5", "-f", "null", "-")
+        assert "silence_start" not in analysis
+    finally:
+        get_settings.cache_clear()
